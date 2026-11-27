@@ -146,7 +146,8 @@ export default function Dashboard() {
         </Panel>
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      {/* items-start: an empty radar keeps its own height instead of stretching to match the priority list. */}
+      <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
         <Panel>
           <PanelHeader title="Deadline radar" aside={data.relative_deadline_count > 0 ? <span>{data.relative_deadline_count} relative</span> : undefined} />
           {data.deadlines.length ? (
@@ -180,7 +181,11 @@ export default function Dashboard() {
                   <Link to={`/review?id=${p.id}`} className="text-sm font-medium hover:underline">{p.summary}</Link>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5"><CoverageBadge level={p.coverage} /><SeverityBadge level={p.severity} /><span className="text-xs text-faint">{p.regulator} · {p.clause_id}</span></div>
                 </div>
-                <Badge tone={p.band === 'critical' || p.band === 'high' ? 'danger' : p.band === 'medium' ? 'warn' : 'neutral'}>{p.priority}</Badge>
+                <span title={`Priority score ${p.priority} (${p.band})`}>
+                  <Badge tone={p.band === 'critical' || p.band === 'high' ? 'danger' : p.band === 'medium' ? 'warn' : 'neutral'}>
+                    <span className="sr-only">Priority score </span>{p.priority}
+                  </Badge>
+                </span>
               </li>
             ))}
             {!data.top_priority.length && <li><EmptyState icon="check" title="Nothing awaiting review">Every finding has a decision.</EmptyState></li>}

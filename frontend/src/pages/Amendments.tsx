@@ -58,7 +58,13 @@ export default function Amendments() {
     api<Circ[]>('/circulars').then((c) => {
       const ready = c.filter((x) => x.obligation_count > 0)
       setCircs(ready)
-      if (ready.length >= 2) { setOldId(String(ready[0].id)); setNewId(String(ready[ready.length - 1].id)) }
+      if (ready.length >= 2) {
+        // Prefer two versions from the same regulator (oldest and newest); comparing unrelated documents is noise.
+        const byReg = new Map<string, Circ[]>()
+        ready.forEach((x) => byReg.set(x.regulator, [...(byReg.get(x.regulator) ?? []), x]))
+        const pair = [...byReg.values()].find((g) => g.length >= 2) ?? ready
+        setOldId(String(pair[0].id)); setNewId(String(pair[pair.length - 1].id))
+      }
     }).catch((e) => { setErr(String(e).replace(/^Error: /, '')); setCircs([]) })
   }, [])
 

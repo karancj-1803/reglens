@@ -12,8 +12,16 @@ const ACTION_TONE: Record<string, Tone> = {
 }
 
 const label = (s: string) => s.replace(/_/g, ' ')
+// Flatten a one-level object into "analysed 147 · gap 45 · …" rather than showing raw JSON braces.
+const fmt = (v: unknown): string => {
+  if (typeof v === 'string') return v
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    return Object.entries(v).map(([k, x]) => `${label(k)} ${typeof x === 'object' && x !== null ? JSON.stringify(x) : String(x)}`).join(' · ')
+  }
+  return JSON.stringify(v)
+}
 const short = (v: unknown) => {
-  const s = typeof v === 'string' ? v : JSON.stringify(v)
+  const s = fmt(v)
   return s.length > 90 ? `${s.slice(0, 90)}…` : s
 }
 const parse = (s: string): Record<string, unknown> | null => {
@@ -114,7 +122,7 @@ export default function AuditLog() {
                     <tr key={r.id} className="border-b border-line align-top last:border-0 hover:bg-paper">
                       <td className="whitespace-nowrap px-4 py-2.5 text-xs tabular-nums text-muted">{new Date(r.timestamp + 'Z').toLocaleString()}</td>
                       <td className="px-3 py-2.5 text-xs capitalize">{label(r.actor)}</td>
-                      <td className="px-3 py-2.5"><Badge tone={ACTION_TONE[r.action] ?? 'neutral'}>{label(r.action)}</Badge><div className="mt-1 text-xs text-faint">{r.entity} #{r.entity_id}</div></td>
+                      <td className="px-3 py-2.5"><Badge tone={ACTION_TONE[r.action] ?? 'neutral'}>{label(r.action)}</Badge><div className="mt-1 text-xs text-faint">{r.entity}{r.entity_id ? ` #${r.entity_id}` : ''}</div></td>
                       <td className="px-3 py-2.5">
                         {d.changes.length > 0 && (
                           <ul className="space-y-0.5 text-xs">

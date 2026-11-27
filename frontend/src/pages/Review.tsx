@@ -283,7 +283,10 @@ export default function Review() {
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-faint max-lg:hidden">
             <span className="w-full">With a finding focused:</span>
             <span><KbdLight>↑</KbdLight> <KbdLight>↓</KbdLight> or <KbdLight>J</KbdLight> <KbdLight>K</KbdLight> move</span>
-            <span><KbdLight>A</KbdLight> approve</span><span><KbdLight>E</KbdLight> edit</span><span><KbdLight>R</KbdLight> reject</span>
+            {/* The three decisions wrap as one group, so "reject" never ends up alone on a line. */}
+            <span className="inline-flex flex-wrap gap-x-2 whitespace-nowrap">
+              <span><KbdLight>A</KbdLight> approve</span><span><KbdLight>E</KbdLight> edit</span><span><KbdLight>R</KbdLight> reject</span>
+            </span>
           </p>
         </div>
 
@@ -358,10 +361,15 @@ export default function Review() {
                 </div>
                 <nav aria-label="Clause" className="flex flex-wrap items-center gap-1 text-xs text-muted">
                   <span className="font-medium text-ink">{sel.circular?.regulator}</span>
-                  {sel.clause_id.split(' > ').map((part, i) => (
-                    <Fragment key={i}><Icon name="chevron" className="h-3 w-3 text-faint" /><span>{part}</span></Fragment>
+                  {sel.clause_id.split(' > ').map((part, i, all) => (
+                    <Fragment key={i}>
+                      <Icon name="chevron" className="h-3 w-3 text-faint" />
+                      {/* No-break spaces tie the page reference to the last crumb's final word, so it never wraps alone. */}
+                      {i === all.length - 1
+                        ? <span>{part}<span className="text-faint">{` · page ${sel.page}`}</span></span>
+                        : <span>{part}</span>}
+                    </Fragment>
                   ))}
-                  <span className="text-faint">· page {sel.page}</span>
                 </nav>
 
                 {sel.is_synthetic && (
