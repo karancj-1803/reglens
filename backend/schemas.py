@@ -1,0 +1,112 @@
+"""Pydantic schemas: LLM output contracts (PRD section 7) and API payloads."""
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+# ---- LLM Task 1: obligation extraction ----
+class ExtractedObligation(BaseModel):
+    summary: str
+    action: str
+    responsible_function: str
+    deadline: str | None = None
+    clause_id: str = Field(min_length=1)
+    page: int = Field(ge=1)
+    source_quote: str = Field(min_length=1)
+    llm_confidence: float = Field(ge=0, le=1)
+
+
+class ExtractionResult(BaseModel):
+    obligations: list[ExtractedObligation] = []
+
+
+# ---- LLM Task 2: mapping confirmation ----
+class MappingChoice(BaseModel):
+    best_control_id: int | None = None  # None means "none of the candidates"
+    reason: str = ""
+
+
+# ---- LLM Task 3: gap analysis ----
+class GapResult(BaseModel):
+    coverage: Literal["covered", "partial", "gap"]
+    severity: Literal["high", "medium", "low"]
+    reason: str
+
+
+# ---- LLM Task 4: action drafting ----
+class ActionDraft(BaseModel):
+    title: str
+    owner: str
+    draft_update: str
+
+
+# ---- Batched LLM tasks 2+3: map to a control and analyse the gap, several obligations per call ----
+class MapGapItem(BaseModel):
+    obligation_id: int
+    best_control_id: int | None = None  # None means none of the candidates fit
+    coverage: Literal["covered", "partial", "gap"]
+    severity: Literal["high", "medium", "low"]
+    reason: str
+
+
+class MapGapBatch(BaseModel):
+    results: list[MapGapItem] = []
+
+
+# ---- Amendment diff: what a changed clause means ----
+class ChangeNote(BaseModel):
+    obligation_id: int  # the NEW version's obligation id
+    impact: Literal["stricter", "relaxed", "neutral"]
+    description: str
+
+
+class ChangeNoteBatch(BaseModel):
+    notes: list[ChangeNote] = []
+
+
+class DiffApply(BaseModel):
+    old_id: int
+    new_id: int
+    carry_forward: bool = True
+
+
+# ---- Plain-language circular summary ----
+class SummaryPoint(BaseModel):
+    text: str
+    clauses: list[str] = []
+
+
+class SummaryResult(BaseModel):
+    points: list[SummaryPoint] = []
+
+
+# ---- Anchored severity rating ----
+class SeverityRating(BaseModel):
+    obligation_id: int
+    severity: Literal["high", "medium", "low"]
+
+
+class SeverityBatch(BaseModel):
+    ratings: list[SeverityRating] = []
+
+
+# ---- Batched LLM task 4: action drafting ----
+class ActionItem(BaseModel):
+    obligation_id: int
+    title: str
+    owner: str
+    draft_update: str
+
+
+class ActionBatch(BaseModel):
+    actions: list[ActionItem] = []
+
+
+# ---- API ----
+class ObligationPatch(BaseModel):
+    decision: Literal["approve", "edit", "reject"]
+    summary: str | None = None
+    action: str | None = None
+    responsible_function: str | None = None
+    deadline: str | None = None
+    reason: str | None = None

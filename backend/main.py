@@ -1,0 +1,467 @@
+"""FastAPI entrypoint. Endpoints are added phase by phase (see IMPLEMENTATION_PLAN.md)."""
+import csv
+import io
+import json
+from collections import Counter
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pymupdf
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+import audit
+import config
+from actions import draft_actions
+from extract import classify_deadline, extract_circular
+from ingest import ScannedPdfError, parse_pdf, sha256_file
+from llm import CacheMiss, LLMError
+from mapping import map_and_gap
+from priority import priority
+from models import (Action, AuditLog, Circular, Control, Mapping, Obligation, Page, Policy,
+                    SessionLocal, init_db)
+from schemas import DiffApply, ObligationPatch
+import diff as diffmod
+import tripwire
+from summary import summarise
+from verify import needs_careful_review
+
+ROLES = {"officer", "control_owner", "head_of_compliance"}
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="RegLens", version="0.1.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"],
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def get_role(x_role: str = Header(default="officer")) -> str:
+    if x_role not in ROLES:
+        raise HTTPException(400, f"X-Role must be one of {sorted(ROLES)}")
+    return x_role
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "llm_primary": config.LLM_PRIMARY,
+            "gemini_key": bool(config.GEMINI_API_KEY), "groq_key": bool(config.GROQ_API_KEY)}
+
+
+def _ob_dict(o: Obligation) -> dict:
+    return {
+        "id": o.id, "circular_id": o.circular_id, "summary": o.summary, "action": o.action,
+        "responsible_function": o.responsible_function, "deadline": o.deadline,
+        "deadline_kind": o.deadline_kind, "clause_id": o.clause_id, "page": o.page,
+        "source_quote": o.source_quote, "status": o.status, "confidence": o.confidence,
+        "confidence_breakdown": {"llm": o.llm_confidence, "quote_match": o.quote_match,
+                                 "map_similarity": o.map_similarity},
+        "needs_careful_review": needs_careful_review(o.confidence),
+        "ai_generated_pending_review": o.status == "pending",
+        "is_synthetic": o.is_synthetic,
+    }
+
+
+@app.post("/circulars")
+def upload_circular(file: UploadFile = File(...), title: str = Form(""), regulator: str = Form(""),
+                    issue_date: str = Form(""), db: Session = Depends(get_db),
+                    role: str = Depends(get_role)):
+    if not (file.filename or "").lower().endswith(".pdf"):
+        raise HTTPException(400, "Upload a .pdf file")
+    dest = config.CIRCULARS_DIR / Path(file.filename).name
+    dest.write_bytes(file.file.read())
+    try:
+        pages = parse_pdf(dest)
+    except ScannedPdfError as e:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(422, str(e))
+    circ = Circular(title=title or dest.stem, regulator=regulator, issue_date=issue_date or None,
+                    file_path=str(dest), file_sha256=sha256_file(dest), page_count=len(pages))
+    circ.pages = [Page(page_no=n, text=t) for n, t in pages]
+    db.add(circ)
+    db.flush()
+    audit.write(db, role, "circular", circ.id, "ingest", None,
+                {"title": circ.title, "pages": circ.page_count, "sha256": circ.file_sha256})
+    return {"id": circ.id, "title": circ.title, "page_count": circ.page_count}
+
+
+@app.get("/circulars")
+def list_circulars(db: Session = Depends(get_db)):
+    counts = dict(db.execute(select(Obligation.circular_id, func.count()).group_by(Obligation.circular_id)).all())
+    mapped = dict(db.execute(select(Obligation.circular_id, func.count())
+                             .join(Mapping, Mapping.obligation_id == Obligation.id)
+                             .group_by(Obligation.circular_id)).all())
+    pending = dict(db.execute(select(Obligation.circular_id, func.count()).where(Obligation.status == "pending")
+                              .group_by(Obligation.circular_id)).all())
+    return [{"id": c.id, "title": c.title, "regulator": c.regulator, "issue_date": c.issue_date,
+             "page_count": c.page_count, "obligation_count": counts.get(c.id, 0),
+             "analysed_count": mapped.get(c.id, 0), "pending_count": pending.get(c.id, 0),
+             "summary": json.loads(c.summary) if c.summary else None}
+            for c in db.scalars(select(Circular).order_by(Circular.id))]
+
+
+@app.post("/circulars/{circular_id}/summary")
+def summarise_circular(circular_id: int, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    circ = db.get(Circular, circular_id)
+    if not circ:
+        raise HTTPException(404, "Circular not found")
+    try:
+        points = summarise(db, circ)
+    except CacheMiss as e:
+        raise HTTPException(503, f"Offline and not cached: {e}")
+    except (LLMError, ValueError) as e:
+        raise HTTPException(502, f"Summary failed: {e}")
+    audit.write(db, role, "circular", circ.id, "summarise", None, {"points": len(points)})
+    return {"circular_id": circ.id, "summary": points}
+
+
+@app.post("/circulars/{circular_id}/process")
+def process_circular(circular_id: int, first_page: int = 1, last_page: int | None = None,
+                     db: Session = Depends(get_db), role: str = Depends(get_role)):
+    circ = db.get(Circular, circular_id)
+    if not circ:
+        raise HTTPException(404, "Circular not found")
+    try:
+        created = extract_circular(db, circ, first_page=first_page, last_page=last_page)
+    except CacheMiss as e:
+        raise HTTPException(503, f"Offline and not cached: {e}")
+    except LLMError as e:
+        raise HTTPException(502, f"LLM failed: {e}")
+    audit.write(db, role, "circular", circ.id, "extract", None, {"new_obligations": len(created)})
+    return {"circular_id": circ.id, "new_obligations": len(created),
+            "low_confidence": sum(needs_careful_review(o.confidence) for o in created)}
+
+
+def _enrich(db: Session, obs: list[Obligation]) -> list[dict]:
+    """Attach mapping, matched control and drafted action to each obligation dict."""
+    ids = [o.id for o in obs]
+    maps = {m.obligation_id: m for m in db.scalars(select(Mapping).where(Mapping.obligation_id.in_(ids)))}
+    acts = {a.obligation_id: a for a in db.scalars(select(Action).where(Action.obligation_id.in_(ids)))}
+    controls = {c.id: c for c in db.scalars(select(Control))}
+    policies = {p.id: p for p in db.scalars(select(Policy))}
+    circulars = {c.id: c for c in db.scalars(select(Circular))}
+    out = []
+    for o in obs:
+        d, m, a = _ob_dict(o), maps.get(o.id), acts.get(o.id)
+        circ = circulars.get(o.circular_id)
+        d["circular"] = {"id": circ.id, "title": circ.title, "regulator": circ.regulator} if circ else None
+        c, p = (controls.get(m.control_id) if m else None), (policies.get(m.policy_id) if m else None)
+        d["mapping"] = None if not m else {
+            "coverage": m.coverage, "severity": m.severity, "reason": m.reason, "similarity": m.similarity,
+            "control": {"id": c.id, "name": c.name, "owner": c.owner} if c else None,
+            "policy": {"title": p.title, "section": p.section} if p else None}
+        d["priority"] = None if not m else priority(m.severity, m.coverage, o.deadline, o.deadline_kind)
+        # Named drafted_action so it cannot overwrite the obligation's own "action" text field.
+        d["drafted_action"] = None if not a else {
+            "id": a.id, "title": a.title, "owner": a.owner, "draft_update": a.draft_update,
+            "due_date": a.due_date, "state": a.state}
+        out.append(d)
+    return out
+
+
+@app.get("/obligations")
+def list_obligations(circular_id: int | None = None, status: str | None = None,
+                     coverage: str | None = None, severity: str | None = None,
+                     sort: str = "confidence", db: Session = Depends(get_db)):
+    """sort=confidence (default, lowest first so doubtful findings reach the officer first) or priority."""
+    q = select(Obligation)
+    if circular_id:
+        q = q.where(Obligation.circular_id == circular_id)
+    if status:
+        q = q.where(Obligation.status == status)
+    rows = _enrich(db, db.scalars(q.order_by(Obligation.confidence, Obligation.id)).all())  # low confidence first
+    if coverage:
+        rows = [r for r in rows if r["mapping"] and r["mapping"]["coverage"] == coverage]
+    if severity:
+        rows = [r for r in rows if r["mapping"] and r["mapping"]["severity"] == severity]
+    if sort == "priority":
+        rows.sort(key=lambda r: -(r["priority"]["score"] if r["priority"] else -1))
+    return rows
+
+
+@app.get("/obligations/{obligation_id}")
+def get_obligation(obligation_id: int, db: Session = Depends(get_db)):
+    o = db.get(Obligation, obligation_id)
+    if not o:
+        raise HTTPException(404, "Obligation not found")
+    return _enrich(db, [o])[0]
+
+
+EDITABLE = ("summary", "action", "responsible_function", "deadline")
+
+
+def _snapshot(o: Obligation) -> dict:
+    return {"status": o.status, "summary": o.summary, "action": o.action,
+            "responsible_function": o.responsible_function, "deadline": o.deadline}
+
+
+@app.patch("/obligations/{obligation_id}")
+def review_obligation(obligation_id: int, body: ObligationPatch, db: Session = Depends(get_db),
+                      role: str = Depends(get_role)):
+    """The human gate (FR7, FR8): only the Compliance Officer decides, and every decision is audited."""
+    if role != "officer":
+        raise HTTPException(403, "Only the Compliance Officer can approve, edit or reject findings")
+    o = db.get(Obligation, obligation_id)
+    if not o:
+        raise HTTPException(404, "Obligation not found")
+    before = _snapshot(o)
+    if body.decision == "edit":
+        changes = {}
+        for k in EDITABLE:
+            v = getattr(body, k)
+            if v is None:
+                continue
+            v = v.strip()
+            if k == "deadline":
+                v = v or None  # an empty deadline clears it
+            elif not v:
+                raise HTTPException(400, f"{k} cannot be empty")
+            if v != before[k]:
+                changes[k] = v
+        if not changes:
+            raise HTTPException(400, "Edit changed nothing")
+        for k, v in changes.items():
+            setattr(o, k, v)
+        if "deadline" in changes:
+            o.deadline, o.deadline_kind = classify_deadline(changes["deadline"])
+        o.status = "edited"
+    else:
+        o.status = "approved" if body.decision == "approve" else "rejected"
+    after = _snapshot(o)
+    if body.reason:
+        after["reason"] = body.reason.strip()
+    audit.write(db, role, "obligation", o.id, body.decision, before, after)
+    return _enrich(db, [o])[0]
+
+
+def _highlight_rects(page: "pymupdf.Page", quote: str) -> list:
+    """Find the quote on the page. Long quotes wrap across lines and footnote noise can break a
+    full-text search, so fall back to searching 6-word chunks."""
+    rects = page.search_for(quote)
+    if rects:
+        return rects
+    words = quote.split()
+    for i in range(0, len(words), 6):
+        chunk = " ".join(words[i:i + 6])
+        if len(chunk) >= 12:
+            rects += page.search_for(chunk)
+    return rects
+
+
+@app.get("/obligations/{obligation_id}/page-image")
+def page_image(obligation_id: int, dpi: int = 110, db: Session = Depends(get_db)):
+    """The source page as a PNG with the quoted clause highlighted (the proof the officer checks)."""
+    o = db.get(Obligation, obligation_id)
+    circ = db.get(Circular, o.circular_id) if o else None
+    if not o or not circ or not Path(circ.file_path).is_file():
+        raise HTTPException(404, "Source page not available")
+    with pymupdf.open(circ.file_path) as doc:
+        if not 1 <= o.page <= len(doc):
+            raise HTTPException(404, "Page out of range")
+        page = doc[o.page - 1]
+        rects = _highlight_rects(page, o.source_quote)
+        for r in rects:
+            page.draw_rect(r, color=None, fill=(1, 0.85, 0), fill_opacity=0.45)  # in memory only
+        png = page.get_pixmap(dpi=min(max(dpi, 60), 200)).tobytes("png")
+    return Response(png, media_type="image/png", headers={
+        "X-Highlight-Count": str(len(rects)), "Cache-Control": "no-store",
+        "Access-Control-Expose-Headers": "X-Highlight-Count"})
+
+
+def _require_demo_officer(role: str) -> None:
+    if not config.DEMO_TOOLS:
+        raise HTTPException(404, "Demo tools are disabled (DEMO_TOOLS=0)")
+    if role != "officer":
+        raise HTTPException(403, "Only the Compliance Officer can run the tripwire")
+
+
+@app.post("/debug/tripwire")
+def run_tripwire(circular_id: int | None = None, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    """Inject a fabricated clause and let the real verifier catch it (stand-out feature S1)."""
+    _require_demo_officer(role)
+    circ = db.get(Circular, circular_id) if circular_id else db.scalars(select(Circular).order_by(Circular.id)).first()
+    if not circ or not circ.pages:
+        raise HTTPException(404, "Load a circular first")
+    return tripwire.inject(db, circ, role)
+
+
+@app.delete("/debug/tripwire")
+def clear_tripwire(db: Session = Depends(get_db), role: str = Depends(get_role)):
+    _require_demo_officer(role)
+    return {"removed": tripwire.remove_all(db, role)}
+
+
+@app.get("/diff")
+def amendment_diff(old_id: int, new_id: int, notes: bool = True, db: Session = Depends(get_db)):
+    """What changed between two versions of a circular (S2). Read-only; notes need the LLM but the diff does not."""
+    try:
+        return diffmod.compute(db, old_id, new_id, notes=notes)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/diff/apply")
+def apply_amendment(body: DiffApply, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    """Flag approved actions the amendment invalidates and optionally carry decisions on unchanged clauses forward."""
+    if role != "officer":
+        raise HTTPException(403, "Only the Compliance Officer can apply an amendment")
+    try:
+        result = diffmod.apply_impact(db, body.old_id, body.new_id, role, body.carry_forward)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    audit.write(db, role, "circular", body.new_id, "apply_amendment", {"old_id": body.old_id}, result)
+    return result
+
+
+@app.post("/circulars/{circular_id}/analyze")
+def analyze_circular(circular_id: int, limit: int | None = None, db: Session = Depends(get_db),
+                     role: str = Depends(get_role)):
+    """Map to controls, analyse gaps, draft actions. `limit` caps obligations per call (quota-friendly)."""
+    if not db.get(Circular, circular_id):
+        raise HTTPException(404, "Circular not found")
+    try:
+        mapped = map_and_gap(db, circular_id, limit=limit)
+        drafted = draft_actions(db, circular_id, limit=limit)
+    except CacheMiss as e:
+        raise HTTPException(503, f"Offline and not cached: {e}")
+    except (LLMError, ValueError) as e:
+        raise HTTPException(502, f"Analysis failed: {e}")
+    audit.write(db, role, "circular", circular_id, "analyze", None, {"mapping": mapped, "actions": drafted})
+    return {"circular_id": circular_id, "mapping": mapped, "actions": drafted}
+
+
+@app.get("/dashboard")
+def dashboard(circular_id: int | None = None, db: Session = Depends(get_db)):
+    """Aggregates for the Head of Compliance (FR9). "Open" means not rejected."""
+    q = select(Obligation)
+    if circular_id:
+        q = q.where(Obligation.circular_id == circular_id)
+    obs = db.scalars(q).all()
+    ids = [o.id for o in obs]
+    maps = {m.obligation_id: m for m in db.scalars(select(Mapping).where(Mapping.obligation_id.in_(ids)))}
+    acts = {a.obligation_id: a for a in db.scalars(select(Action).where(Action.obligation_id.in_(ids)))}
+    circs = {c.id: c for c in db.scalars(select(Circular))}
+
+    by_status = Counter(o.status for o in obs)
+    severity, coverage, bands = Counter(), Counter(), Counter()
+    sev_by_cov = {c: Counter() for c in ("gap", "partial", "covered")}
+    per_circ: dict[int, Counter] = {}
+    deadlines, top, relative = [], [], 0
+    unmapped = 0
+    for o in obs:
+        if o.status == "rejected":
+            continue
+        m = maps.get(o.id)
+        pc = per_circ.setdefault(o.circular_id, Counter())
+        pc["open"] += 1
+        pc["pending"] += o.status == "pending"
+        if not m:
+            unmapped += 1
+            continue
+        severity[m.severity] += 1
+        coverage[m.coverage] += 1
+        sev_by_cov[m.coverage][m.severity] += 1
+        pc["gaps"] += m.coverage == "gap"
+        pc["high"] += m.severity == "high"
+        pr = priority(m.severity, m.coverage, o.deadline, o.deadline_kind)
+        bands[pr["band"]] += 1
+        item = {"id": o.id, "clause_id": o.clause_id, "summary": o.summary, "severity": m.severity,
+                "coverage": m.coverage, "status": o.status, "priority": pr["score"], "band": pr["band"],
+                "regulator": circs[o.circular_id].regulator if o.circular_id in circs else ""}
+        if o.deadline_kind == "absolute":
+            deadlines.append({**item, "deadline": o.deadline, "days": pr["days_to_deadline"]})
+        elif o.deadline_kind == "relative":
+            relative += 1
+        if o.status == "pending":
+            top.append(item)
+
+    open_obs = [o for o in obs if o.status != "rejected"]
+    open_actions = sum(1 for o in open_obs if o.id in acts and acts[o.id].state in ("open", "in_progress"))
+    return {
+        "totals": {"obligations": len(obs), "open": len(open_obs), "pending_review": by_status["pending"],
+                   "low_confidence_pending": sum(1 for o in obs if o.status == "pending" and needs_careful_review(o.confidence)),
+                   "open_actions": open_actions, "unmapped": unmapped,
+                   "actions_needing_rereview": sum(1 for o in open_obs if o.id in acts and acts[o.id].state == "needs_rereview")},
+        "by_status": {s: by_status[s] for s in ("pending", "approved", "edited", "rejected")},
+        "by_severity": {s: severity[s] for s in ("high", "medium", "low")},
+        "by_coverage": {c: coverage[c] for c in ("gap", "partial", "covered")},
+        "severity_by_coverage": [{"coverage": c, **{s: sev_by_cov[c][s] for s in ("high", "medium", "low")}}
+                                 for c in ("gap", "partial", "covered")],
+        "priority_bands": {b: bands[b] for b in ("critical", "high", "medium", "low")},
+        "by_circular": [{"id": cid, "title": circs[cid].title, "regulator": circs[cid].regulator,
+                         "open": c["open"], "pending": c["pending"], "gaps": c["gaps"], "high": c["high"]}
+                        for cid, c in sorted(per_circ.items()) if cid in circs],
+        "deadlines": sorted(deadlines, key=lambda d: d["deadline"] or "")[:15],
+        "relative_deadline_count": relative,
+        "top_priority": sorted(top, key=lambda t: -t["priority"])[:8],
+    }
+
+
+def _csv_safe(v: object) -> str:
+    """Neutralise spreadsheet formula injection: a cell that starts with = + - @ is read as a formula."""
+    s = "" if v is None else str(v)
+    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
+
+
+@app.get("/export")
+def export_action_plan(circular_id: int | None = None, db: Session = Depends(get_db)):
+    """CSV of the officer-approved (or edited) findings with their mapping and drafted task (FR11)."""
+    q = select(Obligation).where(Obligation.status.in_(["approved", "edited"]), Obligation.is_synthetic.is_(False))
+    if circular_id:
+        q = q.where(Obligation.circular_id == circular_id)
+    obs = db.scalars(q.order_by(Obligation.circular_id, Obligation.id)).all()
+    rows = _enrich(db, obs)
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["obligation_id", "regulator", "circular", "clause_id", "page", "status", "summary", "action",
+                "responsible_function", "deadline", "confidence", "coverage", "severity", "priority_band",
+                "matched_control", "task_title", "task_owner", "task_due", "draft_update", "source_quote"])
+    for r in rows:
+        m, a, c = r["mapping"] or {}, r["drafted_action"] or {}, r["circular"] or {}
+        w.writerow([_csv_safe(v) for v in (
+            r["id"], c.get("regulator"), c.get("title"), r["clause_id"], r["page"], r["status"], r["summary"],
+            r["action"], r["responsible_function"], r["deadline"], r["confidence"], m.get("coverage"),
+            m.get("severity"), (r["priority"] or {}).get("band"), (m.get("control") or {}).get("name"),
+            a.get("title"), a.get("owner"), a.get("due_date"), a.get("draft_update"), r["source_quote"])])
+    return Response(out.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="reglens_action_plan.csv"'})
+
+
+@app.get("/audit")
+def list_audit(db: Session = Depends(get_db), limit: int = 200, entity: str | None = None,
+               entity_id: int | None = None, actor: str | None = None):
+    q = select(AuditLog)
+    if entity:
+        q = q.where(AuditLog.entity == entity)
+    if entity_id is not None:
+        q = q.where(AuditLog.entity_id == entity_id)
+    if actor:
+        q = q.where(AuditLog.actor == actor)
+    rows = db.scalars(q.order_by(AuditLog.id.desc()).limit(limit)).all()
+    return [{"id": r.id, "timestamp": r.timestamp, "actor": r.actor, "entity": r.entity,
+             "entity_id": r.entity_id, "action": r.action, "before": r.before_json,
+             "after": r.after_json, "hash": r.hash} for r in rows]
+
+
+@app.get("/audit/verify")
+def verify_audit(db: Session = Depends(get_db)):
+    ok, bad = audit.verify_chain(db)
+    return {"ok": ok, "first_bad_row": bad}
