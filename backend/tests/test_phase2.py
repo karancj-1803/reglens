@@ -74,6 +74,19 @@ def test_onnx_skipped_when_model_files_missing(tmp_path, monkeypatch):
     assert backend == "tfidf" and sims.shape == (1, 1)
 
 
+def test_model_found_at_top_level_or_in_the_onnx_subfolder(tmp_path, monkeypatch):
+    """A full Hugging Face clone keeps model.onnx in onnx/; a hand-copied model keeps it at the top."""
+    monkeypatch.setattr(config, "MODEL_DIR", tmp_path)
+    assert not embed.onnx_available()  # nothing there
+    (tmp_path / "onnx").mkdir()
+    (tmp_path / "onnx" / "model.onnx").write_bytes(b"x")
+    assert not embed.onnx_available()  # the tokenizer is also required
+    (tmp_path / "tokenizer.json").write_text("{}")
+    assert embed.onnx_available() and embed._model_file() == tmp_path / "onnx" / "model.onnx"
+    (tmp_path / "model.onnx").write_bytes(b"y")
+    assert embed._model_file() == tmp_path / "model.onnx"  # the top-level file wins
+
+
 @pytest.mark.skipif(not embed.onnx_available(), reason="MiniLM model files not downloaded to data/models")
 def test_onnx_minilm_ranks_semantically(monkeypatch):
     monkeypatch.setattr(config, "EMBED_BACKEND", "onnx")

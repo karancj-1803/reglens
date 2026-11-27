@@ -32,7 +32,9 @@ PDF -> `ingest.py` (text per page) -> `extract.py` (LLM obligations) -> `verify.
 
 ## Embeddings
 
-PyTorch and onnxruntime 1.19+ crash on import on the development VM, so `onnxruntime==1.18.1` is pinned. `embed.py` uses, in order: a local MiniLM ONNX model if `data/models/all-MiniLM-L6-v2/{model.onnx,tokenizer.json}` exist, then cached Gemini embeddings, then a local TF-IDF fallback. The demo data was analysed with Gemini embeddings.
+PyTorch and onnxruntime 1.19+ crash on import on the development VM, so `onnxruntime==1.18.1` is pinned. `embed.py` uses, in order: the local `all-MiniLM-L6-v2` ONNX model, then cached Gemini embeddings, then a local TF-IDF fallback.
+
+To enable the local model, put a clone of `sentence-transformers/all-MiniLM-L6-v2` (or just `tokenizer.json` and `model.onnx`) in `data/models/all-MiniLM-L6-v2/`. `model.onnx` is found at the top level or in the `onnx/` subfolder. It is git-ignored. The local model needs no network, so mapping and the amendment diff work fully offline. The demo findings were mapped earlier with Gemini embeddings and are not re-computed. The amendment-diff matching threshold was checked against both the Gemini and the local embeddings (same result: 71 of 74 clauses paired correctly).
 
 ## Limits (be honest in the submission)
 

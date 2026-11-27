@@ -74,8 +74,17 @@ def _tfidf_similarity(queries: list[str], docs: list[str]) -> np.ndarray:
 _onnx = None  # (session, tokenizer) loaded once
 
 
+def _model_file():
+    """model.onnx at the top of the model folder, or in its onnx/ subfolder (a full Hugging Face clone
+    of sentence-transformers/all-MiniLM-L6-v2 keeps it there)."""
+    for p in (config.MODEL_DIR / "model.onnx", config.MODEL_DIR / "onnx" / "model.onnx"):
+        if p.is_file():
+            return p
+    return None
+
+
 def onnx_available() -> bool:
-    return (config.MODEL_DIR / "model.onnx").is_file() and (config.MODEL_DIR / "tokenizer.json").is_file()
+    return _model_file() is not None and (config.MODEL_DIR / "tokenizer.json").is_file()
 
 
 def _onnx_embed(texts: list[str]) -> np.ndarray:
@@ -88,7 +97,7 @@ def _onnx_embed(texts: list[str]) -> np.ndarray:
         tok = Tokenizer.from_file(str(config.MODEL_DIR / "tokenizer.json"))
         tok.enable_truncation(max_length=256)
         tok.enable_padding()
-        _onnx = (ort.InferenceSession(str(config.MODEL_DIR / "model.onnx"), providers=["CPUExecutionProvider"]), tok)
+        _onnx = (ort.InferenceSession(str(_model_file()), providers=["CPUExecutionProvider"]), tok)
     session, tok = _onnx
     wanted = {i.name for i in session.get_inputs()}
     out = []
