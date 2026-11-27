@@ -130,7 +130,7 @@ export default function AuditLog() {
                         {d.reason && <p className="mt-1 text-xs italic text-muted">“{d.reason}”</p>}
                         {!d.changes.length && !d.reason && <span className="text-xs text-faint">—</span>}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-right"><code className="rounded bg-paper px-1.5 py-0.5 font-mono text-[11px] text-muted ring-1 ring-inset ring-line" title={r.hash}>{r.hash.slice(0, 8)}</code></td>
+                      <td className="whitespace-nowrap px-4 py-2.5 text-right"><code className="rounded bg-paper px-1.5 py-0.5 font-mono text-xs text-muted ring-1 ring-inset ring-line" title={r.hash}>{r.hash.slice(0, 8)}</code></td>
                     </tr>
                   )
                 })}

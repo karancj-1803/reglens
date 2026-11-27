@@ -140,7 +140,7 @@ export default function Amendments() {
               {isOfficer ? (
                 <div className="flex flex-wrap items-center gap-4 border-t border-line pt-3">
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
-                    <input type="checkbox" checked={carry} onChange={(e) => setCarry(e.target.checked)} className="h-4 w-4 rounded border-line-strong accent-[#1f3d5c]" />
+                    <input type="checkbox" checked={carry} onChange={(e) => setCarry(e.target.checked)} className="h-4 w-4 rounded border-line-strong accent-brand" />
                     Carry forward decisions on unchanged clauses (audited)
                   </label>
                   <Button variant="primary" loading={busy === 'apply'} disabled={!!nothingToDo} onClick={() => void apply()}>Apply to review queue</Button>
@@ -182,7 +182,7 @@ export default function Amendments() {
               <PanelHeader title="New clauses" aside={<span className="tabular-nums">{data.new_clauses.length}</span>} />
               <ul className="divide-y divide-line">
                 {data.new_clauses.map((n) => (
-                  <li key={n.id} className="px-4 py-2.5"><Link to="/review" className="text-sm font-medium hover:underline">{n.summary}</Link><div className="mt-0.5 text-xs text-faint">{n.clause_id}</div></li>
+                  <li key={n.id} className="px-4 py-2.5"><Link to={`/review?id=${n.id}`} className="text-sm font-medium hover:underline">{n.summary}</Link><div className="mt-0.5 text-xs text-faint">{n.clause_id}</div></li>
                 ))}
                 {!data.new_clauses.length && <li className="px-4 py-4 text-sm text-muted">None.</li>}
               </ul>

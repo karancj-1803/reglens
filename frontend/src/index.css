@@ -37,12 +37,29 @@
   --color-info-soft: #e6effa;
   --color-neutral-soft: #eceff3;
 
+  /* Data-viz fills: every one is >= 3:1 on white (WCAG 1.4.11). Legend and tooltip text stays ink. */
+  --color-sev-high: #b42318;      /* 6.6:1 */
+  --color-sev-medium: #b7740a;    /* 3.8:1 */
+  --color-sev-low: #7b8694;       /* 3.7:1 */
+  --color-status-pending: #7b8694;
+  --color-status-approved: #17774a;
+  --color-status-edited: #1d5fa8;
+  --color-status-rejected: #3d4654;
+
+  /* Icon tints for the dark toast surface (ink); all well above 3:1 on #1c2430. */
+  --color-on-ink-danger: #f4a59c;
+  --color-on-ink-ok: #84d6ab;
+  --color-on-ink-info: #9cc4f2;
+
   --shadow-card: 0 1px 2px rgb(28 36 48 / 0.05), 0 0 0 1px rgb(28 36 48 / 0.02);
   --shadow-pop: 0 8px 24px rgb(28 36 48 / 0.18), 0 2px 6px rgb(28 36 48 / 0.12);
 }
 
 @layer base {
   html {
+    /* Keep focused or scrolled-to elements clear of the sticky header (WCAG 2.4.11):
+       two rows (≈106px) below lg, one 56px row from lg, plus breathing room. */
+    scroll-padding-top: 7.5rem;
     color-scheme: light;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -51,8 +68,11 @@
     background: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans);
-    font-size: 14px;
+    font-size: 0.875rem; /* 14px at the default size, and it scales with the user's browser setting */
     line-height: 1.5;
+  }
+  @media (width >= 64rem) {
+    html { scroll-padding-top: 4.5rem; }
   }
   h1, h2, h3 { text-wrap: balance; }
   p, li { text-wrap: pretty; }
@@ -79,10 +99,18 @@
 .toast-in { animation: toast-in 180ms ease-out both; }
 .fade-in { animation: fade-in 200ms ease-out both; }
 
+/*
+  Reduced motion: remove movement, keep meaning. Entrances become plain fades, spinners become a slow
+  opacity pulse (so a multi-minute run still reads as "working"), and transitions become instant.
+*/
+@keyframes fade-only { from { opacity: 0; } to { opacity: 1; } }
+@keyframes busy-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
+  .toast-in, .fade-in { animation-name: fade-only; }
+  .animate-spin { animation: busy-pulse 1.6s ease-in-out infinite; }
+  .animate-pulse { animation-duration: 3s; }
 }

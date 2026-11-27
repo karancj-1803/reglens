@@ -157,8 +157,9 @@ export default function Circulars() {
                   <h2 id={`${uid}-c${c.id}`} className="font-serif text-lg font-semibold leading-snug">{c.title}</h2>
                 </div>
                 <dl className="flex gap-5 text-right">
+                  {/* dt before dd so screen readers read "Pending review, 88"; flex-col-reverse keeps the number on top. */}
                   {[['Extracted', c.obligation_count], ['Analysed', c.analysed_count], ['Pending review', c.pending_count]].map(([label, n]) => (
-                    <div key={label as string}><dd className="text-xl font-semibold tabular-nums">{n}</dd><dt className="text-[11px] text-muted">{label}</dt></div>
+                    <div key={label as string} className="flex flex-col-reverse"><dt className="text-xs text-muted">{label}</dt><dd className="text-xl font-semibold tabular-nums">{n}</dd></div>
                   ))}
                 </dl>
               </div>
@@ -196,7 +197,7 @@ export default function Circulars() {
                     {c.summary.map((p, i) => (
                       <li key={i} className="flex gap-2.5">
                         <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" aria-hidden="true" />
-                        <div>{p.text}{' '}{p.clauses.map((cl) => <span key={cl} className="mr-1 inline-block rounded bg-paper px-1.5 py-0.5 align-baseline font-mono text-[11px] text-muted ring-1 ring-inset ring-line">{cl}</span>)}</div>
+                        <div>{p.text}{' '}{p.clauses.map((cl) => <span key={cl} className="mr-1 inline-block rounded bg-paper px-1.5 py-0.5 align-baseline font-mono text-xs text-muted ring-1 ring-inset ring-line">{cl}</span>)}</div>
                       </li>
                     ))}
                   </ul>

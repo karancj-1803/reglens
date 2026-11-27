@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api } from '../api'
-import { Badge, Button, Callout, CoverageBadge, EmptyState, PageHeader, Panel, PanelHeader, SeverityBadge, Skeleton, Stat, controlCls, cx, useTitle } from '../ui'
+import { Badge, Button, Callout, CoverageBadge, EmptyState, Icon, PageHeader, Panel, PanelHeader, SeverityBadge, Skeleton, Stat, buttonCls, controlCls, cx, useTitle } from '../ui'
 
 type Item = { id: number; clause_id: string; summary: string; severity: string; coverage: string; status: string; priority: number; band: string; regulator: string }
 type Dash = {
@@ -19,11 +19,24 @@ type Dash = {
 }
 type Circ = { id: number; title: string; regulator: string }
 
-const SEV = { high: '#b42318', medium: '#e0a21b', low: '#aab4c0' }
-const STATUS = { pending: '#aab4c0', approved: '#17774a', edited: '#1d5fa8', rejected: '#d5d8dd' }
-const AXIS = { fontSize: 12, fill: '#566170' }
-const TOOLTIP = { cursor: { fill: 'rgba(28,36,48,0.04)' }, contentStyle: { borderRadius: 8, border: '1px solid #e3e0d7', fontSize: 12, boxShadow: '0 4px 12px rgba(28,36,48,0.1)' } }
+// Chart colours come from the theme tokens in index.css; each fill is >= 3:1 on white.
+const SEV = { high: 'var(--color-sev-high)', medium: 'var(--color-sev-medium)', low: 'var(--color-sev-low)' }
+const STATUS = {
+  pending: 'var(--color-status-pending)', approved: 'var(--color-status-approved)',
+  edited: 'var(--color-status-edited)', rejected: 'var(--color-status-rejected)',
+}
+const AXIS = { fontSize: 12, fill: 'var(--color-muted)' }
+const TOOLTIP = {
+  cursor: { fill: 'rgb(28 36 48 / 0.04)' },
+  contentStyle: { borderRadius: 8, border: '1px solid var(--color-line)', fontSize: 12, boxShadow: 'var(--shadow-pop)' },
+  labelStyle: { color: 'var(--color-ink)', fontWeight: 600 },
+  itemStyle: { color: 'var(--color-ink)' }, // Recharts tints item text with the series colour by default
+}
+// Segments in a stack or ring are split by a surface-coloured hairline, so neighbours never touch.
+const SEGMENT = { stroke: 'var(--color-surface)', strokeWidth: 1 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+// Recharts colours legend text with the series colour; wrap it so the text stays ink and only the swatch is coloured.
+const legendText = (text: string) => <span className="text-ink">{text}</span>
 
 function DueChip({ days }: { days: number | null }) {
   if (days === null) return null
@@ -53,9 +66,8 @@ export default function Dashboard() {
           <option value="all">All circulars</option>
           {circs.map((c) => <option key={c.id} value={c.id}>{c.regulator}: {c.title.slice(0, 40)}</option>)}
         </select>
-        <a href={`/api/export${circ === 'all' ? '' : `?circular_id=${circ}`}`} download
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3.5 text-sm font-medium text-white shadow-sm transition-[background-color,transform] duration-150 hover:bg-brand-hover active:scale-[0.98]">
-          Export approved plan (CSV)
+        <a href={`/api/export${circ === 'all' ? '' : `?circular_id=${circ}`}`} download className={buttonCls('primary')}>
+          <Icon name="download" className="h-4 w-4" />Export approved plan (CSV)
         </a>
       </>} />
   )
@@ -99,14 +111,15 @@ export default function Dashboard() {
           <div className="h-72 p-3">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.severity_by_coverage} margin={{ top: 8, right: 8, left: -12, bottom: 0 }} barCategoryGap="28%" accessibilityLayer>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e3e0d7" />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-line)" />
                 <XAxis dataKey="coverage" tickFormatter={cap} tick={AXIS} axisLine={false} tickLine={false} />
                 <YAxis allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
                 <Tooltip {...TOOLTIP} labelFormatter={(l) => cap(String(l))} />
-                <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="high" stackId="s" fill={SEV.high} name="High" />
-                <Bar dataKey="medium" stackId="s" fill={SEV.medium} name="Medium" />
-                <Bar dataKey="low" stackId="s" fill={SEV.low} name="Low" radius={[4, 4, 0, 0]} />
+                <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} formatter={legendText}
+                  itemSorter={(item) => ['high', 'medium', 'low'].indexOf(String(item.dataKey))} />
+                <Bar dataKey="high" stackId="s" fill={SEV.high} name="High" {...SEGMENT} />
+                <Bar dataKey="medium" stackId="s" fill={SEV.medium} name="Medium" {...SEGMENT} />
+                <Bar dataKey="low" stackId="s" fill={SEV.low} name="Low" radius={[4, 4, 0, 0]} {...SEGMENT} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -118,11 +131,11 @@ export default function Dashboard() {
           <div className="relative h-72 p-3">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
-                <Pie data={statusData} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="82%" paddingAngle={statusData.filter((s) => s.value).length > 1 ? 2 : 0} stroke="none">
+                <Pie data={statusData} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="82%" paddingAngle={statusData.filter((s) => s.value).length > 1 ? 2 : 0} {...SEGMENT}>
                   {statusData.map((s) => <Cell key={s.name} fill={STATUS[s.name as keyof typeof STATUS]} />)}
                 </Pie>
                 <Tooltip {...TOOLTIP} formatter={(v, n) => [v, cap(String(n))]} />
-                <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} formatter={(name: string) => `${cap(name)} ${data.by_status[name] ?? 0}`} />
+                <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} formatter={(name: string) => legendText(`${cap(name)} ${data.by_status[name] ?? 0}`)} />
               </PieChart>
             </ResponsiveContainer>
             <div className="pointer-events-none absolute inset-x-0 top-[38%] text-center">
@@ -142,7 +155,7 @@ export default function Dashboard() {
                 <li key={d.id} className="flex items-start gap-3 px-4 py-3">
                   <div className="w-28 shrink-0"><div className="text-sm font-medium tabular-nums">{d.deadline}</div><DueChip days={d.days} /></div>
                   <div className="min-w-0 flex-1">
-                    <Link to="/review" className="text-sm font-medium hover:underline">{d.summary}</Link>
+                    <Link to={`/review?id=${d.id}`} className="text-sm font-medium hover:underline">{d.summary}</Link>
                     <div className="mt-0.5 text-xs text-faint">{d.regulator} · {d.clause_id}</div>
                   </div>
                   <SeverityBadge level={d.severity} />
@@ -164,7 +177,7 @@ export default function Dashboard() {
               <li key={p.id} className="flex items-start gap-3 px-4 py-3">
                 <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-neutral-soft text-xs font-semibold tabular-nums text-muted">{i + 1}</span>
                 <div className="min-w-0 flex-1">
-                  <Link to="/review" className="text-sm font-medium hover:underline">{p.summary}</Link>
+                  <Link to={`/review?id=${p.id}`} className="text-sm font-medium hover:underline">{p.summary}</Link>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5"><CoverageBadge level={p.coverage} /><SeverityBadge level={p.severity} /><span className="text-xs text-faint">{p.regulator} · {p.clause_id}</span></div>
                 </div>
                 <Badge tone={p.band === 'critical' || p.band === 'high' ? 'danger' : p.band === 'medium' ? 'warn' : 'neutral'}>{p.priority}</Badge>

@@ -58,7 +58,7 @@ const TONE: Record<Tone, string> = {
 
 export function Badge({ tone = 'neutral', dot, children, className }: { tone?: Tone; dot?: boolean; children: ReactNode; className?: string }) {
   return (
-    <span className={cx('inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-4 ring-1 ring-inset', TONE[tone], className)}>
+    <span className={cx('inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-xs font-semibold leading-4 ring-1 ring-inset', TONE[tone], className)}>
       {dot && <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />}
       {children}
     </span>
@@ -88,15 +88,21 @@ const VARIANT: Record<Variant, string> = {
   success: 'bg-ok text-white shadow-sm hover:bg-ok-hover',
 }
 
+type Size = 'sm' | 'md' | 'lg'
+const SIZE: Record<Size, string> = { sm: 'h-8 px-2.5 text-xs', md: 'h-9 px-3.5 text-sm', lg: 'h-10 px-4 text-sm' }
+
+/* Button styling as a class string, so a link that acts as a button (a download, say) looks identical. */
+export const buttonCls = (variant: Variant = 'secondary', size: Size = 'md') => cx(
+  'inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium',
+  'transition-[background-color,box-shadow,transform,opacity] duration-150 active:scale-[0.98]',
+  'disabled:opacity-50 disabled:shadow-none disabled:active:scale-100', SIZE[size], VARIANT[variant])
+
 export function Button({ variant = 'secondary', size = 'md', icon, loading, className, children, disabled, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: Variant; size?: 'sm' | 'md' | 'lg'; icon?: string; loading?: boolean
+  variant?: Variant; size?: Size; icon?: string; loading?: boolean
 }) {
-  const sizes = { sm: 'h-8 px-2.5 text-xs', md: 'h-9 px-3.5 text-sm', lg: 'h-10 px-4 text-sm' }
   return (
-    <button type="button" disabled={disabled || loading}
-      className={cx('inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium',
-        'transition-[background-color,box-shadow,transform,opacity] duration-150 active:scale-[0.98]',
-        'disabled:opacity-50 disabled:shadow-none disabled:active:scale-100', sizes[size], VARIANT[variant], className)} {...rest}>
+    <button type="button" disabled={disabled || loading} aria-busy={loading || undefined}
+      className={cx(buttonCls(variant, size), className)} {...rest}>
       {loading ? <Spinner className="h-3.5 w-3.5" /> : icon ? <Icon name={icon} className="h-4 w-4" /> : null}
       {children}
     </button>
@@ -104,7 +110,8 @@ export function Button({ variant = 'secondary', size = 'md', icon, loading, clas
 }
 
 export const Kbd = ({ children }: { children: ReactNode }) => (
-  <kbd className="rounded border border-white/30 bg-white/15 px-1 font-mono text-[10px] font-semibold leading-4">{children}</kbd>
+  // Darkens rather than lightens the button colour beneath, so white keeps >= 4.5:1 on brand and success buttons.
+  <kbd className="rounded border border-white/25 bg-black/20 px-1 font-mono text-[10px] font-semibold leading-4">{children}</kbd>
 )
 export const KbdLight = ({ children }: { children: ReactNode }) => (
   <kbd className="rounded border border-line-strong bg-paper px-1 font-mono text-[10px] font-semibold leading-4 text-muted">{children}</kbd>
@@ -124,8 +131,12 @@ export function Field({ label, htmlFor, children, hint }: { label: string; htmlF
 }
 
 /* ---------- Surfaces ---------- */
-export function Panel({ className, children, as: Tag = 'section', ...rest }: { className?: string; children: ReactNode; as?: 'section' | 'div' | 'article' } & React.HTMLAttributes<HTMLElement>) {
-  return <Tag className={cx('rounded-xl border border-line bg-surface shadow-card', className)} {...rest}>{children}</Tag>
+export function Panel({ className, children, as: Tag = 'section', ...rest }: {
+  className?: string; children: ReactNode; as?: 'section' | 'div' | 'article'; ref?: React.Ref<HTMLElement>
+} & React.HTMLAttributes<HTMLElement>) {
+  // section/article are plain HTMLElements; typing the tag as one of them lets an HTMLElement ref through for all three.
+  const El = Tag as 'section'
+  return <El className={cx('rounded-xl border border-line bg-surface shadow-card', className)} {...rest}>{children}</El>
 }
 
 export function PanelHeader({ title, aside, className }: { title: ReactNode; aside?: ReactNode; className?: string }) {
@@ -223,15 +234,19 @@ export function Toaster() {
     subscribers.add(f)
     return () => { subscribers.delete(f) }
   }, [])
+  const item = (t: ToastItem) => (
+    <div key={t.id} className="toast-in pointer-events-auto flex max-w-lg items-start gap-2.5 rounded-lg bg-ink px-3.5 py-2.5 text-sm text-white shadow-pop">
+      <Icon name={t.tone === 'danger' ? 'alert' : t.tone === 'ok' ? 'check' : 'info'}
+        className={cx('mt-0.5 h-4 w-4', t.tone === 'danger' ? 'text-on-ink-danger' : t.tone === 'ok' ? 'text-on-ink-ok' : 'text-on-ink-info')} />
+      <span>{t.text}</span>
+    </div>
+  )
+  // Two live regions, both always mounted so screen readers register them before anything is added:
+  // failures interrupt (alert), confirmations wait their turn (status).
   return (
-    <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4">
-      {list.map((t) => (
-        <div key={t.id} className="toast-in pointer-events-auto flex max-w-lg items-start gap-2.5 rounded-lg bg-ink px-3.5 py-2.5 text-sm text-white shadow-pop">
-          <Icon name={t.tone === 'danger' ? 'alert' : t.tone === 'ok' ? 'check' : 'info'}
-            className={cx('mt-0.5 h-4 w-4', t.tone === 'danger' ? 'text-red-300' : t.tone === 'ok' ? 'text-emerald-300' : 'text-sky-300')} />
-          <span>{t.text}</span>
-        </div>
-      ))}
+    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4">
+      <div role="alert" className="contents">{list.filter((t) => t.tone === 'danger').map(item)}</div>
+      <div role="status" aria-live="polite" className="contents">{list.filter((t) => t.tone !== 'danger').map(item)}</div>
     </div>
   )
 }

@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { api, getRole } from '../api'
 import {
   AiBadge, Badge, Button, Callout, ConfidenceMeter, CoverageBadge, EmptyState, Icon, Kbd, KbdLight, Panel,
-  SectionLabel, SeverityBadge, Skeleton, StatusBadge, confidenceTone, controlCls, cx, toast, useTitle,
+  SectionLabel, SeverityBadge, Skeleton, StatusBadge, buttonCls, confidenceTone, controlCls, cx, toast, useTitle,
 } from '../ui'
 
 type Mapping = {
@@ -68,7 +69,17 @@ export default function Review() {
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [img, setImg] = useState<'loading' | 'ok' | 'error'>('loading')
-  const selectAfterLoad = useRef<number | null>(null)
+  const [actualSize, setActualSize] = useState(false) // source page: fit the pane, or render larger and scroll
+  // /review?id=123 (from the dashboard or amendments) opens that finding. Read once, then drop it from the URL.
+  const [params, setParams] = useSearchParams()
+  const selectAfterLoad = useRef<number | null>(Number(params.get('id')) || null)
+  const revealRow = useRef(false)
+  const listRef = useRef<HTMLUListElement>(null)
+  const findingRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (params.has('id')) setParams({}, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const isOfficer = getRole() === 'officer'
 
   const load = useCallback(async () => {
@@ -79,11 +90,17 @@ export default function Review() {
     if (filters.severity !== 'all') q.set('severity', filters.severity)
     try {
       const data = await api<Ob[]>(`/obligations?${q}`)
-      setRows(data)
-      setLoadState('ready')
       // Read the ref here, not inside the updater: React may call an updater twice, and it must stay pure.
       const want = selectAfterLoad.current
+      if (want !== null && filters.status !== 'all' && !data.some((r) => r.id === want)) {
+        // The requested finding is outside this view (already decided, say): widen to every status and keep the target.
+        setFilters((f) => ({ ...f, status: 'all' }))
+        return
+      }
+      setRows(data)
+      setLoadState('ready')
       selectAfterLoad.current = null
+      revealRow.current = want !== null
       setSelectedId((cur) => {
         if (want !== null && data.some((r) => r.id === want)) return want
         return cur !== null && data.some((r) => r.id === cur) ? cur : data[0]?.id ?? null
@@ -98,6 +115,25 @@ export default function Review() {
   useEffect(() => { api<Circ[]>('/circulars').then(setCircs).catch(() => undefined) }, [])
 
   const sel = useMemo(() => rows.find((r) => r.id === selectedId) ?? null, [rows, selectedId])
+
+  // After a deep link or the tripwire picks a finding, bring its row into view in the queue.
+  useEffect(() => {
+    if (!revealRow.current || selectedId === null) return
+    revealRow.current = false
+    listRef.current?.querySelector(`[data-ob-id="${selectedId}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [rows, selectedId])
+
+  // Below lg the finding sits under the queue, so picking a row scrolls it into view.
+  const pick = (e: React.MouseEvent<HTMLButtonElement>, id: number) => {
+    e.currentTarget.focus() // Safari does not focus buttons on click, and the shortcuts need focus here
+    setSelectedId(id)
+    if (window.matchMedia('(max-width: 1023.98px)').matches) {
+      const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      findingRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' })
+      // Follow the scroll with focus, so Tab continues inside the finding instead of jumping back to the queue.
+      findingRef.current?.focus({ preventScroll: true })
+    }
+  }
   const selKey = sel ? `${sel.id}:${sel.status}` : ''
 
   useEffect(() => {
@@ -110,14 +146,24 @@ export default function Review() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selKey])
 
-  const move = useCallback((d: number) => {
+  // Keep keyboard focus on the queue row that is selected, so shortcuts keep working as rows change.
+  // The target row is already in the DOM (only the selection or a sibling changes), so focus it now.
+  const focusRow = (id: number | null | undefined) => {
+    if (id == null) return
+    listRef.current?.querySelector<HTMLButtonElement>(`[data-ob-id="${id}"]`)?.focus()
+  }
+
+  const move = useCallback((d: number, keepFocus: boolean) => {
     const i = rows.findIndex((r) => r.id === selectedId)
     const next = rows[Math.min(Math.max(i + d, 0), rows.length - 1)]
-    if (next) setSelectedId(next.id)
+    if (!next) return
+    setSelectedId(next.id)
+    if (keepFocus) focusRow(next.id)
   }, [rows, selectedId])
 
   const decide = useCallback(async (decision: 'approve' | 'edit' | 'reject') => {
     if (!sel || busy) return
+    const hadQueueFocus = !!listRef.current?.contains(document.activeElement)
     setBusy(true)
     const body: Record<string, string> = { decision }
     if (decision === 'edit') Object.assign(body, draft)
@@ -128,7 +174,11 @@ export default function Review() {
       const stays = filters.status === 'all' || filters.status === updated.status
       const next = stays ? rows.map((r) => (r.id === updated.id ? updated : r)) : rows.filter((r) => r.id !== updated.id)
       setRows(next)
-      if (!stays) setSelectedId(next[Math.min(idx, next.length - 1)]?.id ?? null)
+      if (!stays) {
+        const nextId = next[Math.min(idx, next.length - 1)]?.id ?? null
+        setSelectedId(nextId)
+        if (hadQueueFocus) focusRow(nextId)
+      }
       toast(`Finding ${updated.status}. Written to the audit log.`, 'ok')
     } catch (e) {
       toast(errText(e), 'danger')
@@ -162,21 +212,32 @@ export default function Review() {
     } finally { setBusy(false) }
   }
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || e.metaKey || e.ctrlKey || e.altKey) return
-      const k = e.key.toLowerCase()
-      if (k === 'j' || k === 'arrowdown') { e.preventDefault(); move(1) }
-      else if (k === 'k' || k === 'arrowup') { e.preventDefault(); move(-1) }
-      else if (!isOfficer || !sel) return
-      else if (k === 'a') { e.preventDefault(); void decide('approve') }
-      else if (k === 'e') { e.preventDefault(); setMode('edit') }
-      else if (k === 'r') { e.preventDefault(); setMode('reject') } // else the "r" is typed into the reason box
+  /*
+    Shortcuts are scoped, not global (WCAG 2.1.4): they fire only while focus is inside the queue or the
+    finding panel, never in a text field or the source page. Arrow keys move through findings only while
+    focus is in the queue list; everywhere else they scroll as usual.
+  */
+  const onWorkspaceKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const t = e.target as HTMLElement
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
+    // Escape leaves edit or reject without saving, from anywhere including the text fields, and puts focus back on the row.
+    if (e.key === 'Escape' && mode !== 'view') {
+      e.preventDefault()
+      setMode('view')
+      focusRow(selectedId)
+      return
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [move, decide, isOfficer, sel])
+    if (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return
+    if (t.closest('[data-no-shortcuts]')) return
+    const inQueue = !!listRef.current?.contains(t)
+    const k = e.key.toLowerCase()
+    if (inQueue && (k === 'arrowdown' || k === 'arrowup')) { e.preventDefault(); move(k === 'arrowdown' ? 1 : -1, true); return }
+    if (k === 'j' || k === 'k') { e.preventDefault(); move(k === 'j' ? 1 : -1, inQueue); return }
+    if (!isOfficer || !sel) return
+    if (k === 'a') { e.preventDefault(); void decide('approve') }
+    else if (k === 'e') { e.preventDefault(); setMode('edit') }
+    else if (k === 'r') { e.preventDefault(); setMode('reject') } // else the "r" is typed into the reason box
+  }
 
   const setFilter = (k: keyof typeof filters) => (e: React.ChangeEvent<HTMLSelectElement>) => setFilters({ ...filters, [k]: e.target.value })
   const sCls = cx(controlCls, 'h-8 text-xs')
@@ -184,7 +245,11 @@ export default function Review() {
   const conf = sel ? confidenceTone(sel.confidence) : null
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:h-[calc(100dvh-6.5rem)] lg:grid-cols-[minmax(260px,300px)_minmax(0,1fr)_minmax(0,1fr)]">
+    // Key events bubble here from the queue and finding panels; this div is not itself focusable.
+    // Layout: stacked below lg; queue + finding with the source page underneath from lg; three panes from xl.
+    <div onKeyDown={onWorkspaceKey} className={cx('grid grid-cols-[minmax(0,1fr)] gap-4',
+      'lg:grid-cols-[minmax(240px,280px)_minmax(0,1fr)] lg:grid-rows-[calc(100dvh-6.5rem)_auto]',
+      'xl:h-[calc(100dvh-6.5rem)] xl:grid-cols-[minmax(260px,300px)_minmax(0,1fr)_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)]')}>
       {/* ---------------- Queue ---------------- */}
       <Panel className="flex min-h-0 flex-col" aria-label="Review queue">
         <div className="space-y-2.5 border-b border-line p-3">
@@ -215,13 +280,14 @@ export default function Review() {
               <option value="medium">Medium</option><option value="low">Low</option>
             </select>
           </div>
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-faint max-lg:hidden">
-            <span><KbdLight>J</KbdLight> <KbdLight>K</KbdLight> move</span>
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-faint max-lg:hidden">
+            <span className="w-full">With a finding focused:</span>
+            <span><KbdLight>↑</KbdLight> <KbdLight>↓</KbdLight> or <KbdLight>J</KbdLight> <KbdLight>K</KbdLight> move</span>
             <span><KbdLight>A</KbdLight> approve</span><span><KbdLight>E</KbdLight> edit</span><span><KbdLight>R</KbdLight> reject</span>
           </p>
         </div>
 
-        <ul className="min-h-0 flex-1 overflow-y-auto max-lg:h-72 max-lg:flex-none" aria-label="Findings">
+        <ul ref={listRef} className="min-h-0 flex-1 overflow-y-auto max-lg:h-72 max-lg:flex-none" aria-label="Findings">
           {loadState === 'loading' && Array.from({ length: 6 }, (_, i) => (
             <li key={i} className="space-y-2 border-b border-line px-3 py-3"><Skeleton className="h-3 w-24" /><Skeleton className="h-4 w-full" /><Skeleton className="h-3 w-2/3" /></li>
           ))}
@@ -230,7 +296,7 @@ export default function Review() {
           )}
           {loadState === 'ready' && rows.map((r) => (
             <li key={r.id}>
-              <button type="button" onClick={() => setSelectedId(r.id)} aria-current={r.id === selectedId ? 'true' : undefined}
+              <button type="button" data-ob-id={r.id} onClick={(e) => pick(e, r.id)} aria-current={r.id === selectedId ? 'true' : undefined}
                 className={cx('block w-full border-b border-line border-l-[3px] px-3 py-2.5 text-left transition-colors duration-150',
                   r.mapping ? SEVERITY_STRIPE[r.mapping.severity] : 'border-l-line-strong',
                   r.id === selectedId ? 'bg-brand-soft' : 'hover:bg-paper')}>
@@ -242,7 +308,7 @@ export default function Review() {
                   {r.needs_careful_review && <Badge tone="danger">Review carefully</Badge>}
                 </div>
                 <p className="line-clamp-2 text-[13px] font-medium leading-snug">{r.summary}</p>
-                <div className="mt-1.5 flex items-center gap-2 text-[11px] text-faint">
+                <div className={cx('mt-1.5 flex items-center gap-2 text-xs', r.id === selectedId ? 'text-muted' : 'text-faint')}>
                   <span className={cx('inline-flex items-center gap-1 font-medium tabular-nums', r.confidence < 0.6 ? 'text-danger' : 'text-muted')}>
                     <span className={cx('h-1.5 w-1.5 rounded-full', confidenceTone(r.confidence).bar)} aria-hidden="true" />{r.confidence.toFixed(2)}
                   </span>
@@ -275,7 +341,7 @@ export default function Review() {
       </Panel>
 
       {/* ---------------- Finding ---------------- */}
-      <Panel className="flex min-h-0 flex-col" aria-label="Finding">
+      <Panel ref={findingRef} tabIndex={-1} className="flex min-h-0 flex-col" aria-label="Finding">
         {!sel ? (
           loadState === 'loading'
             ? <div className="space-y-3 p-5"><Skeleton className="h-4 w-1/3" /><Skeleton className="h-7 w-3/4" /><Skeleton className="h-24 w-full" /></div>
@@ -304,10 +370,10 @@ export default function Review() {
 
                 {mode === 'edit' ? (
                   <div className="space-y-3 rounded-lg border border-info/30 bg-info-soft/50 p-3">
-                    {EDIT_FIELDS.map((f) => (
+                    {EDIT_FIELDS.map((f, i) => (
                       <div key={f.key} className="grid gap-1">
                         <label htmlFor={`edit-${f.key}`} className="text-xs font-medium text-muted">{f.label}</label>
-                        <textarea id={`edit-${f.key}`} rows={f.rows} className={cx(controlCls, 'h-auto py-1.5')} value={draft[f.key]}
+                        <textarea id={`edit-${f.key}`} rows={f.rows} autoFocus={i === 0} className={cx(controlCls, 'h-auto py-1.5')} value={draft[f.key]}
                           onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} />
                         {'hint' in f && <p className="text-xs text-faint">{f.hint}</p>}
                       </div>
@@ -425,11 +491,23 @@ export default function Review() {
       </Panel>
 
       {/* ---------------- Source page ---------------- */}
-      <Panel className="flex min-h-0 flex-col" aria-label="Source page">
+      <Panel className="flex min-h-0 flex-col lg:col-span-2 xl:col-span-1" aria-label="Source page" data-no-shortcuts="">
         <div className="flex items-center gap-2 border-b border-line px-4 py-3">
           <Icon name="file" className="h-4 w-4 text-muted" />
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={sel?.circular?.title}>{sel?.circular?.title ?? 'Source document'}</h2>
           {sel && <Badge tone="neutral">Page {sel.page}</Badge>}
+          {sel && img !== 'error' && (
+            <>
+              <Button size="sm" variant="ghost" aria-pressed={actualSize} onClick={() => setActualSize((v) => !v)}
+                title={actualSize ? 'Fit the page to this pane' : 'Show the page larger; scroll to move around'}>
+                {actualSize ? 'Fit width' : 'Actual size'}
+              </Button>
+              <a href={`/api/obligations/${sel.id}/page-image?dpi=150`} target="_blank" rel="noreferrer"
+                className={buttonCls('ghost', 'sm')} aria-label={`Open page ${sel.page} full size in a new tab`}>
+                <Icon name="link" className="h-4 w-4" />Open
+              </a>
+            </>
+          )}
         </div>
         {sel && sel.confidence_breakdown.quote_match === 0 && (
           <div className="border-b border-line p-3"><Callout tone="danger" role="alert" title="Quote not found">The quoted text does not appear anywhere in this document. Do not rely on this finding.</Callout></div>
@@ -437,12 +515,12 @@ export default function Review() {
         {sel && sel.confidence_breakdown.quote_match > 0 && sel.confidence_breakdown.quote_match < 0.5 && (
           <div className="border-b border-line p-3"><Callout tone="warn" role="alert" title="Near match only">Check the wording against the highlighted text on the page.</Callout></div>
         )}
-        <div className="min-h-0 flex-1 overflow-auto bg-neutral-soft p-3 max-lg:max-h-[40rem]">
+        <div className="min-h-0 flex-1 overflow-auto bg-neutral-soft p-3 max-xl:max-h-[44rem]">
           {sel && img === 'loading' && <Skeleton className="mx-auto h-[28rem] w-full max-w-[760px] bg-surface" />}
           {sel && img !== 'error' && (
-            <img key={selKey} src={`/api/obligations/${sel.id}/page-image`} alt={`Page ${sel.page} of the source circular, with the quoted clause highlighted`}
+            <img key={selKey} src={`/api/obligations/${sel.id}/page-image${actualSize ? '?dpi=150' : ''}`} alt={`Page ${sel.page} of the source circular, with the quoted clause highlighted`}
               onLoad={() => setImg('ok')} onError={() => setImg('error')}
-              className={cx('mx-auto w-full max-w-[760px] rounded bg-surface shadow-card', img === 'loading' && 'sr-only')} />
+              className={cx('mx-auto rounded bg-surface shadow-card', actualSize ? 'w-auto max-w-none' : 'w-full max-w-[760px]', img === 'loading' && 'sr-only')} />
           )}
           {sel && img === 'error' && (
             <EmptyState icon="file" title="Source page unavailable">The original PDF is missing or unreadable, so the clause cannot be shown in place.</EmptyState>
