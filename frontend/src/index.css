@@ -1,1 +1,88 @@
 @import "tailwindcss";
+
+/*
+  RegLens design tokens. A quiet, dense "regulatory ledger" look for repeated daily use:
+  warm paper, ink-blue brand, a serif for page titles, and semantic colours that carry meaning
+  (severity, coverage, review status). System font stacks only, so it works offline in the demo.
+  Text colours on white meet WCAG AA (muted #566170 = 6.4:1, faint #667180 = 5.0:1).
+*/
+@theme {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+
+  --color-paper: #f5f4ef;
+  --color-surface: #ffffff;
+  --color-line: #e3e0d7;
+  --color-line-strong: #cbc7ba;
+  --color-ink: #1c2430;
+  --color-muted: #566170;
+  --color-faint: #667180;
+
+  --color-brand: #1f3d5c;
+  --color-brand-hover: #173049;
+  --color-brand-soft: #e8eef5;
+  --color-accent: #e8b923;
+  --color-accent-soft: #fff6d6;
+
+  --color-danger: #b42318;
+  --color-danger-hover: #8f1d14;
+  --color-danger-soft: #fdecea;
+  --color-warn: #8f5400;
+  --color-warn-soft: #fdf0d3;
+  --color-ok: #17774a;
+  --color-ok-hover: #10603b;
+  --color-ok-soft: #e4f3ea;
+  --color-info: #1d5fa8;
+  --color-info-soft: #e6effa;
+  --color-neutral-soft: #eceff3;
+
+  --shadow-card: 0 1px 2px rgb(28 36 48 / 0.05), 0 0 0 1px rgb(28 36 48 / 0.02);
+  --shadow-pop: 0 8px 24px rgb(28 36 48 / 0.18), 0 2px 6px rgb(28 36 48 / 0.12);
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  h1, h2, h3 { text-wrap: balance; }
+  p, li { text-wrap: pretty; }
+  :focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  ::selection { background: var(--color-accent-soft); }
+  button:not(:disabled) { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  img { outline: 1px solid rgb(0 0 0 / 0.08); outline-offset: -1px; }
+  * { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.toast-in { animation: toast-in 180ms ease-out both; }
+.fade-in { animation: fade-in 200ms ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

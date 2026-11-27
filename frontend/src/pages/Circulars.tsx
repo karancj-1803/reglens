@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, getRole } from '../api'
+import { AiBadge, Badge, Button, Callout, EmptyState, Field, Icon, PageHeader, Panel, SectionLabel, Skeleton, Spinner, controlCls, cx, toast, useTitle } from '../ui'
 
 type SummaryPoint = { text: string; clauses: string[] }
 type Circ = {
@@ -14,40 +15,54 @@ type Circ = {
   pending_count: number
   summary: SummaryPoint[] | null
 }
-type Note = { ok: boolean; text: string }
+type Note = { tone: 'info' | 'ok' | 'danger'; text: string }
+type Step = 'process' | 'analyze' | 'summary'
 
 async function detail(res: Response): Promise<string> {
   const body = await res.text()
   try { return (JSON.parse(body) as { detail?: string }).detail ?? body } catch { return body }
 }
 
-function Step({ n, label, hint, done, busy, disabled, onClick }: {
-  n: number; label: string; hint: string; done: boolean; busy: boolean; disabled: boolean; onClick: () => void
-}) {
+function StepCell({ n, title, hint, done, running, children }: { n: number; title: string; hint: string; done: boolean; running: boolean; children: React.ReactNode }) {
   return (
-    <button onClick={onClick} disabled={disabled || busy} title={hint}
-      className={`rounded border px-3 py-1.5 text-sm disabled:opacity-50 ${done ? 'border-green-300 bg-green-50 text-green-800' : 'bg-white hover:bg-slate-50'}`}>
-      {busy ? 'Working…' : `${n}. ${label}`}{done && !busy ? ' ✓' : ''}
-    </button>
+    <div className="flex flex-col gap-3 p-4">
+      <div className="flex items-start gap-2.5">
+        <span className={cx('mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-semibold',
+          done ? 'bg-ok text-white' : 'bg-neutral-soft text-muted')} aria-hidden="true">
+          {running ? <Spinner className="h-3.5 w-3.5" /> : done ? <Icon name="check" className="h-3.5 w-3.5" /> : n}
+        </span>
+        <div>
+          <h3 className="text-sm font-semibold">{title}{done && <span className="sr-only"> (done)</span>}</h3>
+          <p className="text-xs text-muted">{hint}</p>
+        </div>
+      </div>
+      {children}
+    </div>
   )
 }
 
 export default function Circulars() {
-  const [circs, setCircs] = useState<Circ[]>([])
+  useTitle('Circulars')
+  const uid = useId()
+  const [circs, setCircs] = useState<Circ[] | null>(null)
+  const [loadError, setLoadError] = useState('')
   const [form, setForm] = useState({ title: '', regulator: '', issue_date: '' })
   const [file, setFile] = useState<File | null>(null)
   const [range, setRange] = useState<Record<number, { from: string; to: string }>>({})
-  const [busy, setBusy] = useState<string | null>(null) // "<id>:<step>"
+  const [busy, setBusy] = useState<string | null>(null) // "<id>:<step>" or "upload"
   const [notes, setNotes] = useState<Record<number, Note>>({})
-  const [uploadNote, setUploadNote] = useState<Note | null>(null)
+  const [uploadError, setUploadError] = useState('')
 
-  const load = useCallback(() => { api<Circ[]>('/circulars').then(setCircs).catch((e) => setUploadNote({ ok: false, text: String(e) })) }, [])
+  const load = useCallback(() => {
+    setLoadError('')
+    api<Circ[]>('/circulars').then(setCircs).catch((e) => setLoadError(String(e).replace(/^Error: /, '')))
+  }, [])
   useEffect(load, [load])
 
   const upload = async () => {
     if (!file) return
     setBusy('upload')
-    setUploadNote(null)
+    setUploadError('')
     const fd = new FormData()
     fd.append('file', file)
     Object.entries(form).forEach(([k, v]) => fd.append(k, v))
@@ -55,18 +70,20 @@ export default function Circulars() {
       const res = await fetch('/api/circulars', { method: 'POST', body: fd, headers: { 'X-Role': getRole() } })
       if (!res.ok) throw new Error(await detail(res))
       const j = (await res.json()) as { title: string; page_count: number }
-      setUploadNote({ ok: true, text: `Loaded "${j.title}" (${j.page_count} pages). Run step 1 to extract obligations.` })
+      toast(`Loaded "${j.title}" (${j.page_count} pages). Run step 1 to extract its obligations.`, 'ok')
       setFile(null)
       setForm({ title: '', regulator: '', issue_date: '' })
+      const input = document.getElementById(`${uid}-file`) as HTMLInputElement | null
+      if (input) input.value = ''
       load()
     } catch (e) {
-      setUploadNote({ ok: false, text: String(e).replace(/^Error: /, '') })
+      setUploadError(String(e).replace(/^Error: /, ''))
     } finally { setBusy(null) }
   }
 
-  const run = async (c: Circ, step: 'process' | 'analyze' | 'summary') => {
+  const run = async (c: Circ, step: Step) => {
     setBusy(`${c.id}:${step}`)
-    setNotes((n) => ({ ...n, [c.id]: { ok: true, text: 'Running. A large document can take a few minutes on the free LLM tier…' } }))
+    setNotes((n) => ({ ...n, [c.id]: { tone: 'info', text: 'Running. A large document can take a few minutes on the free LLM tier.' } }))
     let path = `/circulars/${c.id}/${step}`
     if (step === 'process') {
       const r = range[c.id]
@@ -84,86 +101,116 @@ export default function Circulars() {
         : step === 'analyze'
           ? `Analysed ${j.mapping.analysed}: ${j.mapping.gap} gaps, ${j.mapping.partial} partial, ${j.mapping.covered} covered. Drafted ${j.actions.drafted} actions.`
           : `Summary written (${j.summary.length} points).`
-      setNotes((n) => ({ ...n, [c.id]: { ok: true, text } }))
+      setNotes((n) => ({ ...n, [c.id]: { tone: 'ok', text } }))
       load()
     } catch (e) {
-      setNotes((n) => ({ ...n, [c.id]: { ok: false, text: String(e).replace(/^Error: /, '') } }))
+      setNotes((n) => ({ ...n, [c.id]: { tone: 'danger', text: String(e).replace(/^Error: /, '') } }))
     } finally { setBusy(null) }
   }
 
-  const input = 'rounded border bg-white px-2 py-1 text-sm'
   return (
-    <div className="space-y-5">
-      <h1 className="text-xl font-semibold">Circulars</h1>
+    <div className="fade-in">
+      <PageHeader title="Circulars" description="Load a regulatory circular, extract its obligations with their clauses, then analyse the gaps against your controls." />
 
-      <section className="rounded border bg-white p-4">
-        <h2 className="mb-2 text-sm font-semibold">Add a circular (text-based PDF)</h2>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="text-xs text-slate-600">PDF file
-            <input type="file" accept="application/pdf" className={`${input} block`} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-          </label>
-          <label className="text-xs text-slate-600">Title
-            <input className={`${input} block w-64`} value={form.title} placeholder="Defaults to the file name" onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          </label>
-          <label className="text-xs text-slate-600">Regulator
-            <input className={`${input} block w-28`} value={form.regulator} placeholder="RBI, SEBI…" onChange={(e) => setForm({ ...form, regulator: e.target.value })} />
-          </label>
-          <label className="text-xs text-slate-600">Issue date
-            <input type="date" className={`${input} block`} value={form.issue_date} onChange={(e) => setForm({ ...form, issue_date: e.target.value })} />
-          </label>
-          <button onClick={() => void upload()} disabled={!file || busy === 'upload'} className="rounded bg-indigo-600 px-3 py-1.5 text-sm text-white disabled:opacity-50">
-            {busy === 'upload' ? 'Uploading…' : 'Upload'}
-          </button>
+      <Panel className="mb-5">
+        <div className="border-b border-line px-4 py-3">
+          <h2 className="text-sm font-semibold">Add a circular</h2>
+          <p className="text-xs text-muted">Text-based PDFs only. Scanned PDFs are rejected because every obligation must be checkable against its quote.</p>
         </div>
-        {uploadNote && <p className={`mt-2 text-sm ${uploadNote.ok ? 'text-green-700' : 'text-red-700'}`} role="status">{uploadNote.text}</p>}
-        <p className="mt-2 text-xs text-slate-500">Scanned PDFs are rejected: the text must be selectable so every obligation can be checked against its quote.</p>
-      </section>
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_9rem_10rem_auto] lg:items-end">
+          <Field label="PDF file" htmlFor={`${uid}-file`}>
+            <input id={`${uid}-file`} type="file" accept="application/pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              className={cx(controlCls, 'cursor-pointer py-1.5 text-xs file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-neutral-soft file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-ink hover:file:bg-line')} />
+          </Field>
+          <Field label="Title" htmlFor={`${uid}-title`}>
+            <input id={`${uid}-title`} className={controlCls} value={form.title} placeholder="Defaults to the file name" onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          </Field>
+          <Field label="Regulator" htmlFor={`${uid}-reg`}>
+            <input id={`${uid}-reg`} className={controlCls} value={form.regulator} placeholder="RBI, SEBI…" onChange={(e) => setForm({ ...form, regulator: e.target.value })} />
+          </Field>
+          <Field label="Issue date" htmlFor={`${uid}-date`}>
+            <input id={`${uid}-date`} type="date" className={controlCls} value={form.issue_date} onChange={(e) => setForm({ ...form, issue_date: e.target.value })} />
+          </Field>
+          <Button variant="primary" icon="upload" loading={busy === 'upload'} disabled={!file} onClick={() => void upload()}>Upload</Button>
+        </div>
+        {uploadError && <div className="px-4 pb-4"><Callout tone="danger" title="Upload failed">{uploadError}</Callout></div>}
+      </Panel>
 
-      {circs.map((c) => {
-        const r = range[c.id] ?? { from: '', to: '' }
-        const key = (s: string) => `${c.id}:${s}`
-        const note = notes[c.id]
-        return (
-          <section key={c.id} className="rounded border bg-white p-4">
-            <div className="flex flex-wrap items-baseline gap-x-3">
-              <h2 className="text-base font-semibold">{c.title}</h2>
-              <span className="text-sm text-slate-500">{c.regulator}{c.issue_date ? ` · ${c.issue_date}` : ''} · {c.page_count} pages</span>
-            </div>
-            <p className="mt-1 text-sm text-slate-600">
-              {c.obligation_count} obligations extracted · {c.analysed_count} analysed · <Link to="/review" className="text-indigo-700 hover:underline">{c.pending_count} pending review</Link>
-            </p>
+      {loadError && <Callout tone="danger" title="Could not load circulars" action={<Button size="sm" onClick={load}>Retry</Button>}>{loadError}</Callout>}
+      {!circs && !loadError && <div className="space-y-4"><Skeleton className="h-52 rounded-xl" /><Skeleton className="h-52 rounded-xl" /></div>}
+      {circs && !circs.length && <Panel><EmptyState icon="file" title="No circulars yet">Upload a PDF above to begin.</EmptyState></Panel>}
 
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Step n={1} label="Extract obligations" hint="Reads the PDF and extracts obligations with clause, page and verbatim quote"
-                done={c.obligation_count > 0} busy={busy === key('process')} disabled={busy !== null} onClick={() => void run(c, 'process')} />
-              <span className="text-xs text-slate-500">pages</span>
-              <input aria-label="First page" className={`${input} w-16`} placeholder="1" value={r.from} onChange={(e) => setRange({ ...range, [c.id]: { ...r, from: e.target.value.replace(/\D/g, '') } })} />
-              <span className="text-xs text-slate-500">to</span>
-              <input aria-label="Last page" className={`${input} w-16`} placeholder={String(c.page_count)} value={r.to} onChange={(e) => setRange({ ...range, [c.id]: { ...r, to: e.target.value.replace(/\D/g, '') } })} />
-              <Step n={2} label="Analyse gaps and draft actions" hint="Maps to controls, labels Covered/Partial/Gap, rates severity, drafts tasks"
-                done={c.obligation_count > 0 && c.analysed_count >= c.obligation_count} busy={busy === key('analyze')} disabled={busy !== null || c.obligation_count === 0} onClick={() => void run(c, 'analyze')} />
-              <Step n={3} label="Summarise" hint="A short plain-language summary that cites clauses"
-                done={!!c.summary?.length} busy={busy === key('summary')} disabled={busy !== null || c.obligation_count === 0} onClick={() => void run(c, 'summary')} />
-            </div>
-            {note && <p className={`mt-2 text-sm ${note.ok ? 'text-slate-600' : 'text-red-700'}`} role="status">{note.text}</p>}
-
-            {c.summary && c.summary.length > 0 && (
-              <div className="mt-3 rounded bg-slate-50 p-3">
-                <div className="mb-1 flex items-center gap-2 text-sm font-medium">
-                  What changes for us
-                  <span className="rounded border border-amber-400 bg-amber-50 px-1.5 py-0.5 text-xs font-normal text-amber-800">AI-generated, pending review</span>
+      <div className="space-y-5">
+        {circs?.map((c) => {
+          const r = range[c.id] ?? { from: '', to: '' }
+          const key = (s: Step) => `${c.id}:${s}`
+          const note = notes[c.id]
+          const analysed = c.obligation_count > 0 && c.analysed_count >= c.obligation_count
+          return (
+            <Panel key={c.id} as="article" aria-labelledby={`${uid}-c${c.id}`}>
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3.5">
+                <div className="min-w-0">
+                  <div className="mb-1 flex flex-wrap items-center gap-2">
+                    <Badge tone="brand">{c.regulator || 'Regulator'}</Badge>
+                    <span className="text-xs text-muted">{c.page_count} pages{c.issue_date ? ` · issued ${c.issue_date}` : ''}</span>
+                  </div>
+                  <h2 id={`${uid}-c${c.id}`} className="font-serif text-lg font-semibold leading-snug">{c.title}</h2>
                 </div>
-                <ul className="list-disc space-y-1.5 pl-5 text-sm">
-                  {c.summary.map((p, i) => (
-                    <li key={i}>{p.text}{' '}{p.clauses.map((cl) => <span key={cl} className="mr-1 rounded bg-white px-1 py-0.5 text-xs text-slate-600 ring-1 ring-slate-200">{cl}</span>)}</li>
+                <dl className="flex gap-5 text-right">
+                  {[['Extracted', c.obligation_count], ['Analysed', c.analysed_count], ['Pending review', c.pending_count]].map(([label, n]) => (
+                    <div key={label as string}><dd className="text-xl font-semibold tabular-nums">{n}</dd><dt className="text-[11px] text-muted">{label}</dt></div>
                   ))}
-                </ul>
+                </dl>
               </div>
-            )}
-          </section>
-        )
-      })}
-      {!circs.length && <p className="text-sm text-slate-500">No circulars yet. Upload a PDF above.</p>}
+
+              <div className="grid divide-y divide-line md:grid-cols-3 md:divide-x md:divide-y-0">
+                <StepCell n={1} title="Extract obligations" hint="Reads the PDF and pulls out each obligation with its clause, page and verbatim quote." done={c.obligation_count > 0} running={busy === key('process')}>
+                  <div className="flex items-end gap-2">
+                    <Field label="From page" htmlFor={`${uid}-f${c.id}`}>
+                      <input id={`${uid}-f${c.id}`} inputMode="numeric" className={cx(controlCls, 'w-20')} placeholder="1" value={r.from} onChange={(e) => setRange({ ...range, [c.id]: { ...r, from: e.target.value.replace(/\D/g, '') } })} />
+                    </Field>
+                    <Field label="To page" htmlFor={`${uid}-t${c.id}`}>
+                      <input id={`${uid}-t${c.id}`} inputMode="numeric" className={cx(controlCls, 'w-20')} placeholder={String(c.page_count)} value={r.to} onChange={(e) => setRange({ ...range, [c.id]: { ...r, to: e.target.value.replace(/\D/g, '') } })} />
+                    </Field>
+                    <Button variant={c.obligation_count > 0 ? 'secondary' : 'primary'} loading={busy === key('process')} disabled={busy !== null} onClick={() => void run(c, 'process')}>
+                      {c.obligation_count > 0 ? 'Run again' : 'Extract'}
+                    </Button>
+                  </div>
+                </StepCell>
+                <StepCell n={2} title="Analyse gaps and draft actions" hint="Maps each obligation to a control, labels Covered, Partial or Gap, rates severity and drafts tasks." done={analysed} running={busy === key('analyze')}>
+                  <div><Button variant={analysed ? 'secondary' : 'primary'} loading={busy === key('analyze')} disabled={busy !== null || c.obligation_count === 0} onClick={() => void run(c, 'analyze')}>
+                    {analysed ? 'Run again' : 'Analyse'}</Button></div>
+                </StepCell>
+                <StepCell n={3} title="Summarise" hint="A short plain-language summary that cites the clauses it relies on." done={!!c.summary?.length} running={busy === key('summary')}>
+                  <div><Button variant={c.summary?.length ? 'secondary' : 'primary'} loading={busy === key('summary')} disabled={busy !== null || c.obligation_count === 0} onClick={() => void run(c, 'summary')}>
+                    {c.summary?.length ? 'Regenerate' : 'Summarise'}</Button></div>
+                </StepCell>
+              </div>
+
+              {note && <div className="border-t border-line p-3" role="status"><Callout tone={note.tone}>{note.text}</Callout></div>}
+
+              {c.summary && c.summary.length > 0 && (
+                <div className="border-t border-line px-4 py-4">
+                  <div className="mb-2 flex flex-wrap items-center gap-2"><SectionLabel>What changes for us</SectionLabel><AiBadge /></div>
+                  <ul className="space-y-2.5 text-sm">
+                    {c.summary.map((p, i) => (
+                      <li key={i} className="flex gap-2.5">
+                        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" aria-hidden="true" />
+                        <div>{p.text}{' '}{p.clauses.map((cl) => <span key={cl} className="mr-1 inline-block rounded bg-paper px-1.5 py-0.5 align-baseline font-mono text-[11px] text-muted ring-1 ring-inset ring-line">{cl}</span>)}</div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {c.pending_count > 0 && (
+                <div className="border-t border-line px-4 py-2.5 text-sm">
+                  <Link to="/review" className="inline-flex items-center gap-1 font-medium text-brand hover:underline">Review {c.pending_count} pending findings<Icon name="chevron" className="h-3.5 w-3.5" /></Link>
+                </div>
+              )}
+            </Panel>
+          )
+        })}
+      </div>
     </div>
   )
 }

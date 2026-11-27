@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, getRole } from '../api'
+import {
+  AiBadge, Badge, Button, Callout, ConfidenceMeter, CoverageBadge, EmptyState, Icon, Kbd, KbdLight, Panel,
+  SectionLabel, SeverityBadge, Skeleton, StatusBadge, confidenceTone, controlCls, cx, toast, useTitle,
+} from '../ui'
 
 type Mapping = {
   coverage: 'covered' | 'partial' | 'gap'
@@ -33,34 +37,28 @@ type Ob = {
 type Circ = { id: number; title: string; regulator: string }
 type AuditRow = { id: number; timestamp: string; actor: string; action: string }
 
-const chip: Record<string, string> = {
-  gap: 'bg-red-100 text-red-800', partial: 'bg-amber-100 text-amber-800', covered: 'bg-green-100 text-green-800',
-  high: 'bg-red-100 text-red-800', medium: 'bg-amber-100 text-amber-800', low: 'bg-slate-100 text-slate-700',
-  pending: 'bg-slate-100 text-slate-700', approved: 'bg-green-100 text-green-800',
-  edited: 'bg-blue-100 text-blue-800', rejected: 'bg-slate-200 text-slate-500 line-through',
+const EDIT_FIELDS = [
+  { key: 'summary', label: 'Summary', rows: 2 },
+  { key: 'action', label: 'Action', rows: 2 },
+  { key: 'responsible_function', label: 'Responsible function', rows: 1 },
+  { key: 'deadline', label: 'Deadline', rows: 1, hint: 'An ISO date, a phrase such as "within 6 hours", or empty for none' },
+] as const
+
+const SEVERITY_STRIPE = { high: 'border-l-danger', medium: 'border-l-accent', low: 'border-l-line-strong' } as const
+const errText = (e: unknown) => String(e).replace(/^Error: /, '')
+
+function quoteEvidence(qm: number): { tone: 'ok' | 'info' | 'warn' | 'danger'; label: string } {
+  if (qm >= 1) return { tone: 'ok', label: 'Verbatim in the PDF' }
+  if (qm >= 0.5) return { tone: 'info', label: 'Found after normalising text' }
+  if (qm > 0) return { tone: 'warn', label: 'Near match only' }
+  return { tone: 'danger', label: 'Not found in the document' }
 }
-
-const confColor = (c: number) => (c < 0.6 ? 'bg-red-500' : c < 0.8 ? 'bg-amber-500' : 'bg-green-500')
-const Chip = ({ k, children }: { k: string; children: React.ReactNode }) => (
-  <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${chip[k] ?? 'bg-slate-100'}`}>{children}</span>
-)
-
-function Bar({ label, value, weight }: { label: string; value: number; weight: string }) {
-  return (
-    <div className="flex items-center gap-2 text-xs">
-      <span className="w-36 text-slate-600">{label} <span className="text-slate-400">({weight})</span></span>
-      <div className="h-2 flex-1 rounded bg-slate-200">
-        <div className={`h-2 rounded ${confColor(value)}`} style={{ width: `${Math.round(value * 100)}%` }} />
-      </div>
-      <span className="w-10 text-right tabular-nums">{value.toFixed(2)}</span>
-    </div>
-  )
-}
-
-const EDIT_FIELDS = ['summary', 'action', 'responsible_function', 'deadline'] as const
 
 export default function Review() {
+  useTitle('Review')
   const [rows, setRows] = useState<Ob[]>([])
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [loadError, setLoadError] = useState('')
   const [circs, setCircs] = useState<Circ[]>([])
   const [filters, setFilters] = useState({ status: 'pending', circular: 'all', coverage: 'all', severity: 'all', sort: 'confidence' })
   const [selectedId, setSelectedId] = useState<number | null>(null)
@@ -69,8 +67,8 @@ export default function Review() {
   const [draft, setDraft] = useState({ summary: '', action: '', responsible_function: '', deadline: '' })
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  const [imgFailed, setImgFailed] = useState(false)
+  const [img, setImg] = useState<'loading' | 'ok' | 'error'>('loading')
+  const selectAfterLoad = useRef<number | null>(null)
   const isOfficer = getRole() === 'officer'
 
   const load = useCallback(async () => {
@@ -82,9 +80,17 @@ export default function Review() {
     try {
       const data = await api<Ob[]>(`/obligations?${q}`)
       setRows(data)
-      setSelectedId((cur) => (cur !== null && data.some((r) => r.id === cur) ? cur : data[0]?.id ?? null))
+      setLoadState('ready')
+      // Read the ref here, not inside the updater: React may call an updater twice, and it must stay pure.
+      const want = selectAfterLoad.current
+      selectAfterLoad.current = null
+      setSelectedId((cur) => {
+        if (want !== null && data.some((r) => r.id === want)) return want
+        return cur !== null && data.some((r) => r.id === cur) ? cur : data[0]?.id ?? null
+      })
     } catch (e) {
-      setMsg({ ok: false, text: String(e) })
+      setLoadError(errText(e))
+      setLoadState('error')
     }
   }, [filters])
 
@@ -97,7 +103,7 @@ export default function Review() {
   useEffect(() => {
     setMode('view')
     setReason('')
-    setImgFailed(false)
+    setImg('loading')
     if (!sel) { setHistory([]); return }
     setDraft({ summary: sel.summary, action: sel.action, responsible_function: sel.responsible_function, deadline: sel.deadline ?? '' })
     api<AuditRow[]>(`/audit?entity=obligation&entity_id=${sel.id}`).then(setHistory).catch(() => setHistory([]))
@@ -113,7 +119,6 @@ export default function Review() {
   const decide = useCallback(async (decision: 'approve' | 'edit' | 'reject') => {
     if (!sel || busy) return
     setBusy(true)
-    setMsg(null)
     const body: Record<string, string> = { decision }
     if (decision === 'edit') Object.assign(body, draft)
     if (decision === 'reject' && reason.trim()) body.reason = reason.trim()
@@ -124,13 +129,38 @@ export default function Review() {
       const next = stays ? rows.map((r) => (r.id === updated.id ? updated : r)) : rows.filter((r) => r.id !== updated.id)
       setRows(next)
       if (!stays) setSelectedId(next[Math.min(idx, next.length - 1)]?.id ?? null)
-      setMsg({ ok: true, text: `#${updated.id} ${updated.status}. Written to the audit log.` })
+      toast(`Finding ${updated.status}. Written to the audit log.`, 'ok')
     } catch (e) {
-      setMsg({ ok: false, text: String(e).replace(/^Error: /, '') })
+      toast(errText(e), 'danger')
     } finally {
       setBusy(false)
     }
   }, [sel, busy, draft, reason, rows, filters.status])
+
+  const tripwire = async () => {
+    setBusy(true)
+    try {
+      const r = await api<{ id: number; clause_id: string; llm_confidence: number; quote_match: number; confidence: number; caught: boolean }>('/debug/tripwire', { method: 'POST' })
+      selectAfterLoad.current = r.id
+      const reset = filters.status !== 'pending' || filters.sort !== 'confidence' || filters.circular !== 'all' || filters.coverage !== 'all' || filters.severity !== 'all'
+      if (reset) setFilters({ status: 'pending', circular: 'all', coverage: 'all', severity: 'all', sort: 'confidence' })
+      else await load()
+      toast(`Tripwire: the AI was ${Math.round(r.llm_confidence * 100)}% sure of a clause that does not exist. Confidence ${r.confidence.toFixed(2)}: ${r.caught ? 'caught and flagged' : 'NOT caught'}.`, r.caught ? 'ok' : 'danger')
+    } catch (e) {
+      toast(errText(e), 'danger')
+    } finally { setBusy(false) }
+  }
+
+  const clearTripwire = async () => {
+    setBusy(true)
+    try {
+      const r = await api<{ removed: number }>('/debug/tripwire', { method: 'DELETE' })
+      await load()
+      toast(`Removed ${r.removed} demo finding${r.removed === 1 ? '' : 's'}. Real findings were not touched.`, 'ok')
+    } catch (e) {
+      toast(errText(e), 'danger')
+    } finally { setBusy(false) }
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -148,252 +178,278 @@ export default function Review() {
     return () => window.removeEventListener('keydown', onKey)
   }, [move, decide, isOfficer, sel])
 
-  const tripwire = async () => {
-    setBusy(true)
-    setMsg(null)
-    try {
-      const r = await api<{ id: number; clause_id: string; llm_confidence: number; quote_match: number; confidence: number; caught: boolean }>('/debug/tripwire', { method: 'POST' })
-      setFilters((f) => ({ ...f, status: 'pending', sort: 'confidence' }))
-      await load()
-      setSelectedId(r.id)
-      setMsg({
-        ok: r.caught,
-        text: `Tripwire: fabricated clause ${r.clause_id}. The AI was ${Math.round(r.llm_confidence * 100)}% sure, but the quote was ${r.quote_match === 0 ? 'not found in the document' : 'only a weak match'}. Confidence ${r.confidence.toFixed(2)}: ${r.caught ? 'caught and flagged.' : 'NOT caught.'}`,
-      })
-    } catch (e) {
-      setMsg({ ok: false, text: String(e).replace(/^Error: /, '') })
-    } finally { setBusy(false) }
-  }
-
-  const clearTripwire = async () => {
-    setBusy(true)
-    try {
-      const r = await api<{ removed: number }>('/debug/tripwire', { method: 'DELETE' })
-      await load()
-      setMsg({ ok: true, text: `Removed ${r.removed} demo finding${r.removed === 1 ? '' : 's'}. Real findings were not touched.` })
-    } catch (e) {
-      setMsg({ ok: false, text: String(e).replace(/^Error: /, '') })
-    } finally { setBusy(false) }
-  }
-
-  const select = (k: keyof typeof filters) => (e: React.ChangeEvent<HTMLSelectElement>) =>
-    setFilters({ ...filters, [k]: e.target.value })
-  const sCls = 'rounded border bg-white px-1.5 py-1 text-xs'
+  const setFilter = (k: keyof typeof filters) => (e: React.ChangeEvent<HTMLSelectElement>) => setFilters({ ...filters, [k]: e.target.value })
+  const sCls = cx(controlCls, 'h-8 text-xs')
+  const selQuote = sel ? quoteEvidence(sel.confidence_breakdown.quote_match) : null
+  const conf = sel ? confidenceTone(sel.confidence) : null
 
   return (
-    <div className="grid h-[calc(100vh-110px)] grid-cols-[330px_minmax(0,1fr)_minmax(0,1fr)] gap-4">
-      {/* Queue */}
-      <section className="flex min-h-0 flex-col rounded border bg-white">
-        <div className="space-y-2 border-b p-3">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:h-[calc(100dvh-6.5rem)] lg:grid-cols-[minmax(260px,300px)_minmax(0,1fr)_minmax(0,1fr)]">
+      {/* ---------------- Queue ---------------- */}
+      <Panel className="flex min-h-0 flex-col" aria-label="Review queue">
+        <div className="space-y-2.5 border-b border-line p-3">
           <div className="flex items-center justify-between">
-            <h1 className="font-semibold">Review queue</h1>
-            <span className="text-xs text-slate-500">{rows.length} shown</span>
+            <h1 className="font-serif text-lg font-semibold">Review queue</h1>
+            <Badge tone="brand"><span className="tabular-nums">{rows.length}</span> shown</Badge>
           </div>
           <div className="grid grid-cols-2 gap-1.5">
-            <select aria-label="Status" className={sCls} value={filters.status} onChange={select('status')}>
-              <option value="pending">Pending</option><option value="approved">Approved</option>
-              <option value="edited">Edited</option><option value="rejected">Rejected</option>
-              <option value="all">All statuses</option>
+            <select aria-label="Status" className={sCls} value={filters.status} onChange={setFilter('status')}>
+              <option value="pending">Status: Pending</option><option value="approved">Status: Approved</option>
+              <option value="edited">Status: Edited</option><option value="rejected">Status: Rejected</option>
+              <option value="all">Status: All</option>
             </select>
-            <select aria-label="Sort" className={sCls} value={filters.sort} onChange={select('sort')}>
-              <option value="confidence">Lowest confidence first</option>
-              <option value="priority">Highest priority first</option>
+            <select aria-label="Sort order" className={sCls} value={filters.sort} onChange={setFilter('sort')}>
+              <option value="confidence">Least confident</option>
+              <option value="priority">Top priority</option>
             </select>
-            <select aria-label="Circular" className={sCls} value={filters.circular} onChange={select('circular')}>
+            <select aria-label="Circular" className={sCls} value={filters.circular} onChange={setFilter('circular')}>
               <option value="all">All circulars</option>
               {circs.map((c) => <option key={c.id} value={c.id}>{c.regulator}: {c.title.slice(0, 22)}</option>)}
             </select>
-            <select aria-label="Coverage" className={sCls} value={filters.coverage} onChange={select('coverage')}>
+            <select aria-label="Coverage" className={sCls} value={filters.coverage} onChange={setFilter('coverage')}>
               <option value="all">Any coverage</option><option value="gap">Gap</option>
               <option value="partial">Partial</option><option value="covered">Covered</option>
             </select>
-            <select aria-label="Severity" className={`${sCls} col-span-2`} value={filters.severity} onChange={select('severity')}>
+            <select aria-label="Severity" className={cx(sCls, 'col-span-2')} value={filters.severity} onChange={setFilter('severity')}>
               <option value="all">Any severity</option><option value="high">High</option>
               <option value="medium">Medium</option><option value="low">Low</option>
             </select>
           </div>
-          <p className="text-[11px] text-slate-400">Keys: J/K move · A approve · E edit · R reject</p>
-          {isOfficer && (
-            <div className="flex gap-1.5 border-t pt-2">
-              <button disabled={busy} onClick={() => void tripwire()} className="rounded border border-red-300 px-2 py-1 text-xs text-red-700 hover:bg-red-50 disabled:opacity-50"
-                title="Inject a fabricated clause and watch the checker catch it">Demo: inject fake clause</button>
-              <button disabled={busy} onClick={() => void clearTripwire()} className="rounded border px-2 py-1 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-                title="Remove every demo finding. Real findings are never touched.">Clear demo findings</button>
-            </div>
-          )}
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-faint max-lg:hidden">
+            <span><KbdLight>J</KbdLight> <KbdLight>K</KbdLight> move</span>
+            <span><KbdLight>A</KbdLight> approve</span><span><KbdLight>E</KbdLight> edit</span><span><KbdLight>R</KbdLight> reject</span>
+          </p>
         </div>
-        <ul className="min-h-0 flex-1 overflow-y-auto">
-          {rows.map((r) => (
+
+        <ul className="min-h-0 flex-1 overflow-y-auto max-lg:h-72 max-lg:flex-none" aria-label="Findings">
+          {loadState === 'loading' && Array.from({ length: 6 }, (_, i) => (
+            <li key={i} className="space-y-2 border-b border-line px-3 py-3"><Skeleton className="h-3 w-24" /><Skeleton className="h-4 w-full" /><Skeleton className="h-3 w-2/3" /></li>
+          ))}
+          {loadState === 'error' && (
+            <li className="p-3"><Callout tone="danger" title="Could not load findings" action={<Button size="sm" onClick={() => { setLoadState('loading'); void load() }}>Retry</Button>}>{loadError}</Callout></li>
+          )}
+          {loadState === 'ready' && rows.map((r) => (
             <li key={r.id}>
-              <button onClick={() => setSelectedId(r.id)}
-                className={`block w-full border-b px-3 py-2 text-left hover:bg-slate-50 ${r.id === selectedId ? 'bg-indigo-50' : ''}`}>
-                <div className="mb-1 flex flex-wrap items-center gap-1">
-                  <span className={`inline-block h-2 w-2 rounded-full ${confColor(r.confidence)}`} />
-                  <span className="text-xs tabular-nums text-slate-500">{r.confidence.toFixed(2)}</span>
-                  {r.mapping && <Chip k={r.mapping.coverage}>{r.mapping.coverage}</Chip>}
-                  {r.mapping && <Chip k={r.mapping.severity}>{r.mapping.severity}</Chip>}
-                  {r.status !== 'pending' && <Chip k={r.status}>{r.status}</Chip>}
-                  {r.is_synthetic && <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800">DEMO</span>}
-                  {r.needs_careful_review && (
-                    <span className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">REVIEW CAREFULLY</span>
-                  )}
+              <button type="button" onClick={() => setSelectedId(r.id)} aria-current={r.id === selectedId ? 'true' : undefined}
+                className={cx('block w-full border-b border-line border-l-[3px] px-3 py-2.5 text-left transition-colors duration-150',
+                  r.mapping ? SEVERITY_STRIPE[r.mapping.severity] : 'border-l-line-strong',
+                  r.id === selectedId ? 'bg-brand-soft' : 'hover:bg-paper')}>
+                <div className="mb-1.5 flex flex-wrap items-center gap-1">
+                  {r.mapping && <CoverageBadge level={r.mapping.coverage} />}
+                  {r.mapping && <SeverityBadge level={r.mapping.severity} />}
+                  {r.status !== 'pending' && <StatusBadge status={r.status} />}
+                  {r.is_synthetic && <Badge tone="brand">Demo</Badge>}
+                  {r.needs_careful_review && <Badge tone="danger">Review carefully</Badge>}
                 </div>
-                <p className="line-clamp-2 text-sm">{r.summary}</p>
-                <p className="mt-0.5 truncate text-[11px] text-slate-400">{r.circular?.regulator} · {r.clause_id} · p.{r.page}</p>
+                <p className="line-clamp-2 text-[13px] font-medium leading-snug">{r.summary}</p>
+                <div className="mt-1.5 flex items-center gap-2 text-[11px] text-faint">
+                  <span className={cx('inline-flex items-center gap-1 font-medium tabular-nums', r.confidence < 0.6 ? 'text-danger' : 'text-muted')}>
+                    <span className={cx('h-1.5 w-1.5 rounded-full', confidenceTone(r.confidence).bar)} aria-hidden="true" />{r.confidence.toFixed(2)}
+                  </span>
+                  <span className="truncate">{r.circular?.regulator} · {r.clause_id} · p.{r.page}</span>
+                </div>
               </button>
             </li>
           ))}
-          {!rows.length && <li className="p-4 text-sm text-slate-500">Nothing in this view. Change the filters.</li>}
+          {loadState === 'ready' && !rows.length && (
+            <li>
+              <EmptyState icon={filters.status === 'pending' ? 'check' : 'inbox'} title={filters.status === 'pending' ? 'All caught up' : 'Nothing in this view'}
+                action={filters.status !== 'all' ? <Button size="sm" onClick={() => setFilters({ ...filters, status: 'all' })}>Show all statuses</Button> : undefined}>
+                {filters.status === 'pending' ? 'No findings are waiting for a decision with these filters.' : 'Try changing the filters.'}
+              </EmptyState>
+            </li>
+          )}
         </ul>
-      </section>
 
-      {/* Finding */}
-      <section className="flex min-h-0 flex-col rounded border bg-white">
-        {!sel ? <p className="p-6 text-slate-500">Select a finding from the queue.</p> : (
+        {isOfficer && (
+          <details className="border-t border-line px-3 py-2">
+            <summary className="cursor-pointer select-none text-xs font-medium text-muted hover:text-ink">Demo tools</summary>
+            <div className="mt-2 grid gap-1.5">
+              <Button size="sm" variant="danger-outline" icon="zap" disabled={busy} onClick={() => void tripwire()}
+                title="Inject a fabricated clause and watch the checker catch it">Inject a fake clause</Button>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void clearTripwire()}
+                title="Remove every demo finding. Real findings are never touched.">Clear demo findings</Button>
+            </div>
+          </details>
+        )}
+      </Panel>
+
+      {/* ---------------- Finding ---------------- */}
+      <Panel className="flex min-h-0 flex-col" aria-label="Finding">
+        {!sel ? (
+          loadState === 'loading'
+            ? <div className="space-y-3 p-5"><Skeleton className="h-4 w-1/3" /><Skeleton className="h-7 w-3/4" /><Skeleton className="h-24 w-full" /></div>
+            : <EmptyState icon="review" title="Select a finding">Choose a finding from the queue to see its evidence, the matched control and the drafted action.</EmptyState>
+        ) : (
           <>
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <Chip k={sel.status}>{sel.status}</Chip>
-                {sel.ai_generated_pending_review && (
-                  <span className="rounded border border-amber-400 bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800">AI-generated, pending review</span>
-                )}
-                {sel.needs_careful_review && (
-                  <span className="rounded bg-red-600 px-1.5 py-0.5 text-xs font-semibold text-white">Needs careful review</span>
-                )}
-                <span className="text-xs text-slate-500">{sel.circular?.regulator} · {sel.clause_id} · page {sel.page}</span>
-              </div>
-              {sel.is_synthetic && (
-                <p className="rounded border border-purple-300 bg-purple-50 p-2 text-xs text-purple-900">
-                  Demo tripwire: this clause was fabricated to test the checker. It is not in the circular and is excluded from analysis, summaries and exports.
-                </p>
-              )}
-
-              {mode === 'edit' ? (
-                <div className="space-y-2 rounded border border-blue-300 bg-blue-50 p-3 text-sm">
-                  {EDIT_FIELDS.map((f) => (
-                    <label key={f} className="block">
-                      <span className="text-xs font-medium capitalize text-slate-600">
-                        {f.replace('_', ' ')}{f === 'deadline' ? ' (ISO date, phrase, or empty)' : ''}
-                      </span>
-                      <textarea rows={f === 'summary' || f === 'action' ? 2 : 1} className="mt-0.5 w-full rounded border bg-white p-1.5"
-                        value={draft[f]} onChange={(e) => setDraft({ ...draft, [f]: e.target.value })} />
-                    </label>
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+              <div className="fade-in space-y-3" key={selKey}>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <StatusBadge status={sel.status} />
+                  {sel.ai_generated_pending_review && <AiBadge />}
+                  {sel.needs_careful_review && <Badge tone="danger"><Icon name="alert" className="h-3 w-3" />Needs careful review</Badge>}
+                  {sel.is_synthetic && <Badge tone="brand">Demo tripwire</Badge>}
+                </div>
+                <nav aria-label="Clause" className="flex flex-wrap items-center gap-1 text-xs text-muted">
+                  <span className="font-medium text-ink">{sel.circular?.regulator}</span>
+                  {sel.clause_id.split(' > ').map((part, i) => (
+                    <Fragment key={i}><Icon name="chevron" className="h-3 w-3 text-faint" /><span>{part}</span></Fragment>
                   ))}
-                </div>
-              ) : (
-                <div>
-                  <h2 className="text-lg font-semibold leading-snug">{sel.summary}</h2>
-                  <dl className="mt-2 grid grid-cols-[110px_1fr] gap-y-1 text-sm">
-                    <dt className="text-slate-500">Action</dt><dd>{sel.action}</dd>
-                    <dt className="text-slate-500">Responsible</dt><dd>{sel.responsible_function}</dd>
-                    <dt className="text-slate-500">Deadline</dt>
-                    <dd>{sel.deadline ?? 'None stated'}{sel.priority?.days_to_deadline != null && ` (${sel.priority.days_to_deadline} days)`}</dd>
-                  </dl>
-                </div>
-              )}
+                  <span className="text-faint">· page {sel.page}</span>
+                </nav>
 
-              <blockquote className="border-l-4 border-amber-400 bg-amber-50 p-2 text-sm italic">“{sel.source_quote}”</blockquote>
+                {sel.is_synthetic && (
+                  <Callout tone="info" title="Demo tripwire">This clause was fabricated to test the checker. It is not in the circular and is excluded from analysis, summaries and exports.</Callout>
+                )}
 
-              <div className="space-y-1 rounded border p-3">
-                <div className="mb-1 flex items-center justify-between text-sm font-medium">
-                  <span>Why this confidence?</span>
-                  <span className={`rounded px-1.5 text-white ${confColor(sel.confidence)}`}>{sel.confidence.toFixed(2)}</span>
-                </div>
-                <Bar label="AI certainty" value={sel.confidence_breakdown.llm} weight="40%" />
-                <Bar label="Quote found in PDF" value={sel.confidence_breakdown.quote_match} weight="40%" />
-                <Bar label="Control match" value={sel.confidence_breakdown.map_similarity} weight="20%" />
+                {mode === 'edit' ? (
+                  <div className="space-y-3 rounded-lg border border-info/30 bg-info-soft/50 p-3">
+                    {EDIT_FIELDS.map((f) => (
+                      <div key={f.key} className="grid gap-1">
+                        <label htmlFor={`edit-${f.key}`} className="text-xs font-medium text-muted">{f.label}</label>
+                        <textarea id={`edit-${f.key}`} rows={f.rows} className={cx(controlCls, 'h-auto py-1.5')} value={draft[f.key]}
+                          onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} />
+                        {'hint' in f && <p className="text-xs text-faint">{f.hint}</p>}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <>
+                    <h2 className="font-serif text-[21px] font-semibold leading-snug tracking-tight">{sel.summary}</h2>
+                    <dl className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
+                      <dt className="text-muted">Action</dt><dd>{sel.action}</dd>
+                      <dt className="text-muted">Responsible</dt><dd>{sel.responsible_function}</dd>
+                      <dt className="text-muted">Deadline</dt>
+                      <dd>{sel.deadline ?? <span className="text-faint">None stated</span>}{sel.priority?.days_to_deadline != null && <span className="text-muted"> ({sel.priority.days_to_deadline} days)</span>}</dd>
+                    </dl>
+                  </>
+                )}
               </div>
+
+              <section aria-labelledby="ev">
+                <SectionLabel id="ev">Evidence from the circular</SectionLabel>
+                <figure>
+                  <blockquote className="rounded-r-lg border-l-[3px] border-accent bg-accent-soft/70 px-3.5 py-2.5 font-serif text-[15px] leading-relaxed">
+                    “{sel.source_quote}”
+                  </blockquote>
+                  {selQuote && (
+                    <figcaption className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+                      <Badge tone={selQuote.tone} dot>{selQuote.label}</Badge><span>checked against page {sel.page}</span>
+                    </figcaption>
+                  )}
+                </figure>
+              </section>
+
+              <section aria-labelledby="cf" className="border-t border-line pt-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <SectionLabel id="cf">Why this confidence?</SectionLabel>
+                  {conf && <Badge tone={conf.tone}>{sel.confidence.toFixed(2)} · {conf.label}</Badge>}
+                </div>
+                <div className="space-y-2">
+                  <ConfidenceMeter value={sel.confidence_breakdown.llm} label="AI certainty" weight="40%" />
+                  <ConfidenceMeter value={sel.confidence_breakdown.quote_match} label="Quote found in PDF" weight="40%" />
+                  <ConfidenceMeter value={sel.confidence_breakdown.map_similarity} label="Control match" weight="20%" />
+                </div>
+              </section>
 
               {sel.mapping && (
-                <div className="space-y-1.5 rounded border p-3 text-sm">
-                  <div className="flex flex-wrap items-center gap-2 font-medium">
-                    Gap analysis <Chip k={sel.mapping.coverage}>{sel.mapping.coverage}</Chip>
-                    <Chip k={sel.mapping.severity}>{sel.mapping.severity} severity</Chip>
-                    {sel.priority && <span className="text-xs font-normal text-slate-500">priority {sel.priority.score} ({sel.priority.band})</span>}
+                <section aria-labelledby="ga" className="border-t border-line pt-4">
+                  <SectionLabel id="ga">Gap analysis</SectionLabel>
+                  <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                    <CoverageBadge level={sel.mapping.coverage} />
+                    <SeverityBadge level={sel.mapping.severity} suffix=" severity" />
+                    {sel.priority && <Badge tone={sel.priority.band === 'critical' || sel.priority.band === 'high' ? 'danger' : sel.priority.band === 'medium' ? 'warn' : 'neutral'}>Priority {sel.priority.score}</Badge>}
                   </div>
-                  <p>
+                  <p className="text-sm">
                     {sel.mapping.control
-                      ? <>Matched control: <b>{sel.mapping.control.name}</b> (owner {sel.mapping.control.owner}) · {sel.mapping.policy?.section} · similarity {sel.mapping.similarity.toFixed(2)}</>
-                      : <>No existing control matches.</>}
+                      ? <>Matched control <b className="font-semibold">{sel.mapping.control.name}</b> <span className="text-muted">(owner {sel.mapping.control.owner}{sel.mapping.policy ? ` · ${sel.mapping.policy.section}` : ''} · similarity {sel.mapping.similarity.toFixed(2)})</span></>
+                      : <span className="text-muted">No existing control matches this obligation.</span>}
                   </p>
-                  <p className="text-slate-700">{sel.mapping.reason}</p>
-                </div>
+                  <p className="mt-1.5 text-sm text-ink/80">{sel.mapping.reason}</p>
+                </section>
               )}
 
               {sel.drafted_action && (
-                <div className="space-y-1.5 rounded border p-3 text-sm">
-                  <div className="font-medium">
-                    Drafted action <span className="font-normal text-slate-500">for {sel.drafted_action.owner}{sel.drafted_action.due_date ? ` · due ${sel.drafted_action.due_date}` : ''}</span>
-                  </div>
+                <section aria-labelledby="da" className="border-t border-line pt-4">
+                  <SectionLabel id="da">Drafted action</SectionLabel>
                   {sel.drafted_action.state === 'needs_rereview' && (
-                    <p className="rounded border border-orange-300 bg-orange-50 p-1.5 text-xs font-medium text-orange-900">
-                      Needs re-review: the clause this task rests on was changed or withdrawn in an amendment.
-                    </p>
+                    <div className="mb-2"><Callout tone="warn" title="Needs re-review">The clause this task rests on was changed or withdrawn in an amendment.</Callout></div>
                   )}
-                  <p className="font-medium">{sel.drafted_action.title}</p>
-                  <pre className="whitespace-pre-wrap rounded bg-slate-50 p-2 font-sans text-xs">{sel.drafted_action.draft_update}</pre>
-                </div>
+                  <p className="text-sm font-semibold">{sel.drafted_action.title}</p>
+                  <p className="mb-2 text-xs text-muted">Owner {sel.drafted_action.owner}{sel.drafted_action.due_date ? ` · due ${sel.drafted_action.due_date}` : ''}</p>
+                  <pre className="whitespace-pre-wrap rounded-lg border border-line bg-paper p-3 font-mono text-xs leading-relaxed">{sel.drafted_action.draft_update}</pre>
+                </section>
               )}
 
-              <div className="text-xs text-slate-500">
-                <div className="mb-1 font-medium text-slate-600">Decision history</div>
-                {history.length
-                  ? history.map((h) => <div key={h.id}>{new Date(h.timestamp + 'Z').toLocaleString()} · {h.actor} · {h.action}</div>)
-                  : 'No decisions yet.'}
-              </div>
+              <section aria-labelledby="hi" className="border-t border-line pt-4">
+                <SectionLabel id="hi">Decision history</SectionLabel>
+                {history.length ? (
+                  <ol className="space-y-1 text-xs text-muted">
+                    {history.map((h) => (
+                      <li key={h.id} className="flex items-center gap-2">
+                        <span className="tabular-nums">{new Date(h.timestamp + 'Z').toLocaleString()}</span>
+                        <Badge tone="neutral">{h.action.replace(/_/g, ' ')}</Badge><span>by {h.actor.replace(/_/g, ' ')}</span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : <p className="text-xs text-faint">No decisions recorded yet.</p>}
+              </section>
             </div>
 
-            <div className="border-t bg-slate-50 p-3">
-              {msg && <p className={`mb-2 text-sm ${msg.ok ? 'text-green-700' : 'text-red-700'}`} role="status">{msg.text}</p>}
+            <div className="border-t border-line bg-paper/60 p-3">
               {!isOfficer ? (
-                <p className="text-sm text-slate-600">Read-only for this role. Switch to Compliance Officer to decide.</p>
+                <Callout tone="neutral" title="Read-only for this role">Switch to Compliance Officer (top right) to approve, edit or reject.</Callout>
               ) : mode === 'edit' ? (
                 <div className="flex gap-2">
-                  <button disabled={busy} onClick={() => void decide('edit')} className="rounded bg-blue-600 px-3 py-1.5 text-sm text-white disabled:opacity-50">Save edit</button>
-                  <button onClick={() => setMode('view')} className="rounded border px-3 py-1.5 text-sm">Cancel</button>
+                  <Button variant="primary" size="lg" icon="check" loading={busy} onClick={() => void decide('edit')}>Save edit</Button>
+                  <Button size="lg" onClick={() => setMode('view')}>Cancel</Button>
                 </div>
               ) : mode === 'reject' ? (
                 <div className="flex flex-wrap gap-2">
-                  <input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (optional)" className="min-w-0 flex-1 basis-40 rounded border px-2 text-sm" />
-                  <button disabled={busy} onClick={() => void decide('reject')} className="whitespace-nowrap rounded bg-red-600 px-3 py-1.5 text-sm text-white disabled:opacity-50">Confirm reject</button>
-                  <button onClick={() => setMode('view')} className="rounded border px-3 py-1.5 text-sm">Cancel</button>
+                  <label htmlFor="reject-reason" className="sr-only">Reason for rejecting</label>
+                  <input id="reject-reason" autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (optional)"
+                    onKeyDown={(e) => { if (e.key === 'Enter') void decide('reject') }} className={cx(controlCls, 'h-10 min-w-0 flex-1 basis-44')} />
+                  <Button variant="danger" size="lg" loading={busy} onClick={() => void decide('reject')}>Confirm reject</Button>
+                  <Button size="lg" onClick={() => setMode('view')}>Cancel</Button>
                 </div>
               ) : (
-                <div className="flex gap-2">
-                  <button disabled={busy} onClick={() => void decide('approve')} className="rounded bg-green-600 px-3 py-1.5 text-sm text-white disabled:opacity-50">Approve <kbd className="opacity-70">A</kbd></button>
-                  <button onClick={() => setMode('edit')} className="rounded bg-blue-600 px-3 py-1.5 text-sm text-white">Edit <kbd className="opacity-70">E</kbd></button>
-                  <button onClick={() => setMode('reject')} className="rounded bg-red-600 px-3 py-1.5 text-sm text-white">Reject <kbd className="opacity-70">R</kbd></button>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="success" size="lg" icon="check" loading={busy} onClick={() => void decide('approve')}>Approve <Kbd>A</Kbd></Button>
+                  <Button variant="primary" size="lg" icon="pencil" onClick={() => setMode('edit')}>Edit <Kbd>E</Kbd></Button>
+                  <Button variant="danger-outline" size="lg" icon="x" onClick={() => setMode('reject')}>Reject <KbdLight>R</KbdLight></Button>
                 </div>
               )}
             </div>
           </>
         )}
-      </section>
+      </Panel>
 
-      {/* Source page */}
-      <section className="flex min-h-0 flex-col rounded border bg-white">
-        <div className="border-b p-3 text-sm font-medium">
-          Source: {sel?.circular?.title ?? '…'} <span className="font-normal text-slate-500">page {sel?.page}</span>
+      {/* ---------------- Source page ---------------- */}
+      <Panel className="flex min-h-0 flex-col" aria-label="Source page">
+        <div className="flex items-center gap-2 border-b border-line px-4 py-3">
+          <Icon name="file" className="h-4 w-4 text-muted" />
+          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={sel?.circular?.title}>{sel?.circular?.title ?? 'Source document'}</h2>
+          {sel && <Badge tone="neutral">Page {sel.page}</Badge>}
         </div>
         {sel && sel.confidence_breakdown.quote_match === 0 && (
-          <p className="border-b border-red-300 bg-red-50 p-2 text-sm font-medium text-red-800" role="alert">
-            The quoted text was not found anywhere in this document. Do not rely on this finding.
-          </p>
+          <div className="border-b border-line p-3"><Callout tone="danger" role="alert" title="Quote not found">The quoted text does not appear anywhere in this document. Do not rely on this finding.</Callout></div>
         )}
         {sel && sel.confidence_breakdown.quote_match > 0 && sel.confidence_breakdown.quote_match < 0.5 && (
-          <p className="border-b border-amber-300 bg-amber-50 p-2 text-sm text-amber-900" role="alert">
-            Only a near match was found on this page. Check the wording against the highlighted text.
-          </p>
+          <div className="border-b border-line p-3"><Callout tone="warn" role="alert" title="Near match only">Check the wording against the highlighted text on the page.</Callout></div>
         )}
-        <div className="min-h-0 flex-1 overflow-auto bg-slate-100 p-3">
-          {sel && !imgFailed && (
-            <img key={selKey} src={`/api/obligations/${sel.id}/page-image`}
-              alt={`Source page ${sel.page} with the quoted clause highlighted`}
-              className="mx-auto w-full max-w-[760px] bg-white shadow" onError={() => setImgFailed(true)} />
+        <div className="min-h-0 flex-1 overflow-auto bg-neutral-soft p-3 max-lg:max-h-[40rem]">
+          {sel && img === 'loading' && <Skeleton className="mx-auto h-[28rem] w-full max-w-[760px] bg-surface" />}
+          {sel && img !== 'error' && (
+            <img key={selKey} src={`/api/obligations/${sel.id}/page-image`} alt={`Page ${sel.page} of the source circular, with the quoted clause highlighted`}
+              onLoad={() => setImg('ok')} onError={() => setImg('error')}
+              className={cx('mx-auto w-full max-w-[760px] rounded bg-surface shadow-card', img === 'loading' && 'sr-only')} />
           )}
-          {imgFailed && <p className="text-sm text-slate-500">The source page could not be loaded. The original PDF is missing or unreadable.</p>}
+          {sel && img === 'error' && (
+            <EmptyState icon="file" title="Source page unavailable">The original PDF is missing or unreadable, so the clause cannot be shown in place.</EmptyState>
+          )}
+          {!sel && <EmptyState icon="file" title="No finding selected">The source page appears here with the clause highlighted.</EmptyState>}
         </div>
-      </section>
+      </Panel>
     </div>
   )
 }
