@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { api, getRole } from '../api'
+import { api, getRole, openFile, useAuthedImage } from '../api'
 import {
   AiBadge, Badge, Button, Callout, ConfidenceMeter, CoverageBadge, EmptyState, Icon, Kbd, KbdLight, Panel,
   SectionLabel, SeverityBadge, Skeleton, StatusBadge, buttonCls, confidenceTone, controlCls, cx, toast, useTitle,
@@ -68,7 +68,6 @@ export default function Review() {
   const [draft, setDraft] = useState({ summary: '', action: '', responsible_function: '', deadline: '' })
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
-  const [img, setImg] = useState<'loading' | 'ok' | 'error'>('loading')
   const [actualSize, setActualSize] = useState(false) // source page: fit the pane, or render larger and scroll
   // /review?id=123 (from the dashboard or amendments) opens that finding. Read once, then drop it from the URL.
   const [params, setParams] = useSearchParams()
@@ -135,11 +134,12 @@ export default function Review() {
     }
   }
   const selKey = sel ? `${sel.id}:${sel.status}` : ''
+  // The page image needs the bearer token, which an <img src> cannot send, so it is fetched as a blob.
+  const { url: imgUrl, status: img } = useAuthedImage(sel ? `/obligations/${sel.id}/page-image${actualSize ? '?dpi=150' : ''}` : null)
 
   useEffect(() => {
     setMode('view')
     setReason('')
-    setImg('loading')
     if (!sel) { setHistory([]); return }
     setDraft({ summary: sel.summary, action: sel.action, responsible_function: sel.responsible_function, deadline: sel.deadline ?? '' })
     api<AuditRow[]>(`/audit?entity=obligation&entity_id=${sel.id}`).then(setHistory).catch(() => setHistory([]))
@@ -472,7 +472,7 @@ export default function Review() {
 
             <div className="border-t border-line bg-paper/60 p-3">
               {!isOfficer ? (
-                <Callout tone="neutral" title="Read-only for this role">Switch to Compliance Officer (top right) to approve, edit or reject.</Callout>
+                <Callout tone="neutral" title="Read-only for this role">Only a Compliance Officer can approve, edit or reject. Sign out and sign in with an officer account.</Callout>
               ) : mode === 'edit' ? (
                 <div className="flex gap-2">
                   <Button variant="primary" size="lg" icon="check" loading={busy} onClick={() => void decide('edit')}>Save edit</Button>
@@ -510,10 +510,10 @@ export default function Review() {
                 title={actualSize ? 'Fit the page to this pane' : 'Show the page larger; scroll to move around'}>
                 {actualSize ? 'Fit width' : 'Actual size'}
               </Button>
-              <a href={`/api/obligations/${sel.id}/page-image?dpi=150`} target="_blank" rel="noreferrer"
+              <button type="button" onClick={() => openFile(`/obligations/${sel.id}/page-image?dpi=150`).catch(() => toast('Could not open the page image.', 'danger'))}
                 className={buttonCls('ghost', 'sm')} aria-label={`Open page ${sel.page} full size in a new tab`}>
                 <Icon name="link" className="h-4 w-4" />Open
-              </a>
+              </button>
             </>
           )}
         </div>
@@ -525,10 +525,9 @@ export default function Review() {
         )}
         <div className="min-h-0 flex-1 overflow-auto bg-neutral-soft p-3 max-xl:max-h-[44rem]">
           {sel && img === 'loading' && <Skeleton className="mx-auto h-[28rem] w-full max-w-[760px] bg-surface" />}
-          {sel && img !== 'error' && (
-            <img key={selKey} src={`/api/obligations/${sel.id}/page-image${actualSize ? '?dpi=150' : ''}`} alt={`Page ${sel.page} of the source circular, with the quoted clause highlighted`}
-              onLoad={() => setImg('ok')} onError={() => setImg('error')}
-              className={cx('mx-auto rounded bg-surface shadow-card', actualSize ? 'w-auto max-w-none' : 'w-full max-w-[760px]', img === 'loading' && 'sr-only')} />
+          {sel && imgUrl && (
+            <img key={selKey} src={imgUrl} alt={`Page ${sel.page} of the source circular, with the quoted clause highlighted`}
+              className={cx('mx-auto rounded bg-surface shadow-card', actualSize ? 'w-auto max-w-none' : 'w-full max-w-[760px]')} />
           )}
           {sel && img === 'error' && (
             <EmptyState icon="file" title="Source page unavailable">The original PDF is missing or unreadable, so the clause cannot be shown in place.</EmptyState>

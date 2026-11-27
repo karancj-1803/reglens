@@ -110,3 +110,15 @@ class ObligationPatch(BaseModel):
     responsible_function: str | None = None
     deadline: str | None = None
     reason: str | None = None
+
+
+class RegisterBody(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    email: str = Field(max_length=200)
+    password: str = Field(min_length=8, max_length=200)
+    role: str | None = None  # honoured only in demo mode
+
+
+class LoginBody(BaseModel):
+    email: str = Field(max_length=200)
+    password: str = Field(max_length=200)

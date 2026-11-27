@@ -2,17 +2,20 @@
 import csv
 import io
 import json
+import re
+import time
 from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pymupdf
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 import audit
+import auth
 import config
 from actions import draft_actions
 from extract import classify_deadline, extract_circular
@@ -21,25 +24,24 @@ from llm import CacheMiss, LLMError
 from mapping import map_and_gap
 from priority import priority
 from models import (Action, AuditLog, Circular, Control, Mapping, Obligation, Page, Policy,
-                    SessionLocal, init_db)
-from schemas import DiffApply, ObligationPatch
+                    SessionLocal, User, init_db)
+from schemas import DiffApply, LoginBody, ObligationPatch, RegisterBody
 import diff as diffmod
 import tripwire
 from summary import summarise
 from verify import needs_careful_review
 
-ROLES = {"officer", "control_owner", "head_of_compliance"}
+ROLES = set(auth.ROLES)
+PUBLIC_PATHS = {"/health", "/auth/login", "/auth/register", "/auth/demo-accounts"}
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    with SessionLocal() as db:
+        auth.seed_users(db)
+        db.commit()
     yield
-
-
-app = FastAPI(title="RegLens", version="0.1.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"],
-                   allow_methods=["*"], allow_headers=["*"])
 
 
 def get_db():
@@ -54,10 +56,86 @@ def get_db():
         db.close()
 
 
-def get_role(x_role: str = Header(default="officer")) -> str:
+def require_auth(request: Request, authorization: str = Header(default=""), db: Session = Depends(get_db)) -> None:
+    """Global gate: every route except PUBLIC_PATHS needs a valid bearer token (unless AUTH_REQUIRED=0)."""
+    if not config.AUTH_REQUIRED or request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
+        return
+    scheme, _, token = authorization.partition(" ")
+    user = auth.user_for_token(db, token) if scheme.lower() == "bearer" and token else None
+    if user is None:
+        raise HTTPException(401, "Sign in required", headers={"WWW-Authenticate": "Bearer"})
+    request.state.user = user
+
+
+app = FastAPI(title="RegLens", version="0.1.0", lifespan=lifespan, dependencies=[Depends(require_auth)])
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"],
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+def get_role(request: Request, x_role: str = Header(default="officer")) -> str:
+    """The signed-in user's role. The X-Role header is honoured only when auth is switched off."""
+    user = getattr(request.state, "user", None)
+    if user is not None:
+        return user.role
+    if config.AUTH_REQUIRED:
+        raise HTTPException(401, "Sign in required")
     if x_role not in ROLES:
         raise HTTPException(400, f"X-Role must be one of {sorted(ROLES)}")
     return x_role
+
+
+# Failed sign-ins per email, in memory: 5 misses lock that email for 5 minutes (single-process dev server).
+_FAILS: dict[str, list[float]] = {}
+_LOCK_AFTER, _LOCK_WINDOW_S = 5, 300
+
+
+@app.post("/auth/login")
+def login(body: LoginBody, db: Session = Depends(get_db)):
+    key = body.email.strip().lower()
+    now = time.time()
+    recent = [t for t in _FAILS.get(key, []) if now - t < _LOCK_WINDOW_S]
+    if len(recent) >= _LOCK_AFTER:
+        raise HTTPException(429, "Too many failed attempts. Try again in a few minutes.")
+    user = auth.authenticate(db, body.email, body.password)
+    if user is None:
+        _FAILS[key] = recent + [now]
+        raise HTTPException(401, "Incorrect email or password")
+    _FAILS.pop(key, None)
+    return {"token": auth.make_token(user), "user": auth.public(user)}
+
+
+@app.post("/auth/register")
+def register(body: RegisterBody, db: Session = Depends(get_db)):
+    """Self-service signup. Roles are never self-assigned outside demo mode: the very first account
+    becomes the Compliance Officer (bootstrap), every later one is a read-only Control Owner."""
+    email = body.email.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(422, "Enter a valid email address")
+    if db.scalar(select(User.id).where(User.email == email)) is not None:
+        raise HTTPException(409, "An account with this email already exists. Sign in instead.")
+    if config.DEMO_TOOLS and body.role in ROLES:
+        role = body.role
+    elif db.scalar(select(User.id).limit(1)) is None:
+        role = "officer"
+    else:
+        role = "control_owner"
+    user = auth.create_user(db, email, body.name.strip(), role, body.password)
+    return {"token": auth.make_token(user), "user": auth.public(user)}
+
+
+@app.get("/auth/me")
+def me(request: Request, role: str = Depends(get_role)):
+    user = getattr(request.state, "user", None)
+    return auth.public(user) if user else {"id": 0, "email": "", "name": "", "role": role}
+
+
+@app.get("/auth/demo-accounts")
+def demo_accounts():
+    """Demo mode only: lets the sign-in page offer one-click role accounts. Empty when DEMO_TOOLS=0."""
+    if not (config.DEMO_TOOLS and config.SEED_PASSWORD):
+        return {"accounts": [], "password": ""}
+    return {"accounts": [{"email": e, "name": n, "role": r} for e, n, r in auth.SEED_USERS],
+            "password": config.SEED_PASSWORD}
 
 
 @app.get("/health")

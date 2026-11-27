@@ -18,6 +18,12 @@ cd frontend; npm install; npm run dev                   # UI on :5173
 
 Tests: `cd backend; ..\.venv\Scripts\python -m pytest -q`
 
+## Sign-in
+
+The app opens on a landing page; the workspace needs an account. Users live in the `users` table (scrypt password hashes). Requests carry a signed bearer token, and the API takes the role from the token (the old `X-Role` header is ignored unless `AUTH_REQUIRED=0`, which the tests use).
+
+On first start, with `DEMO_TOOLS=1`, three accounts are created (`officer@reglens.local`, `owner@reglens.local`, `head@reglens.local`) with the password `reglens-demo`, and the sign-in page offers them as one-click buttons. Outside demo mode set `SEED_PASSWORD` in `.env` before the first start, or create accounts with `auth.create_user`. Set `AUTH_SECRET` to keep tokens valid across deployments; otherwise one is generated into `data/.auth_secret`. Five failed sign-ins lock that email for five minutes. Tokens last 12 hours (`AUTH_TOKEN_TTL_H`).
+
 Demo mode (no network): set `LLM_PRIMARY=cache_only` in `.env`. Responses are replayed from `data/cache/`.
 
 ## Demo

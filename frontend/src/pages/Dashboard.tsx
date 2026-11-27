@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { api } from '../api'
-import { Badge, Button, Callout, CoverageBadge, EmptyState, Icon, PageHeader, Panel, PanelHeader, SeverityBadge, Skeleton, Stat, buttonCls, controlCls, cx, useTitle } from '../ui'
+import { api, downloadFile } from '../api'
+import { Badge, Button, Callout, CoverageBadge, EmptyState, Icon, PageHeader, Panel, PanelHeader, SeverityBadge, Skeleton, Stat, buttonCls, controlCls, cx, toast, useTitle } from '../ui'
 
 type Item = { id: number; clause_id: string; summary: string; severity: string; coverage: string; status: string; priority: number; band: string; regulator: string }
 type Dash = {
@@ -66,9 +66,10 @@ export default function Dashboard() {
           <option value="all">All circulars</option>
           {circs.map((c) => <option key={c.id} value={c.id}>{c.regulator}: {c.title.slice(0, 40)}</option>)}
         </select>
-        <a href={`/api/export${circ === 'all' ? '' : `?circular_id=${circ}`}`} download className={buttonCls('primary')}>
+        <button type="button" className={buttonCls('primary')}
+          onClick={() => downloadFile(`/export${circ === 'all' ? '' : `?circular_id=${circ}`}`, 'reglens_action_plan.csv').catch(() => toast('Could not export the plan.', 'danger'))}>
           <Icon name="download" className="h-4 w-4" />Export approved plan (CSV)
-        </a>
+        </button>
       </>} />
   )
 

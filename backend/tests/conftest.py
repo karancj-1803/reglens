@@ -1,5 +1,9 @@
+import os
 import sys
 from pathlib import Path
+
+# The API tests drive roles through the X-Role header; test_auth.py switches enforcement back on.
+os.environ.setdefault("AUTH_REQUIRED", "0")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

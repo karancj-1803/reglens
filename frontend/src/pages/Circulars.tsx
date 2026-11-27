@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, getRole } from '../api'
+import { api, authFetch, errorText } from '../api'
 import { AiBadge, Badge, Button, Callout, EmptyState, Field, Icon, PageHeader, Panel, SectionLabel, Skeleton, Spinner, controlCls, cx, toast, useTitle } from '../ui'
 
 type SummaryPoint = { text: string; clauses: string[] }
@@ -18,10 +18,6 @@ type Circ = {
 type Note = { tone: 'info' | 'ok' | 'danger'; text: string }
 type Step = 'process' | 'analyze' | 'summary'
 
-async function detail(res: Response): Promise<string> {
-  const body = await res.text()
-  try { return (JSON.parse(body) as { detail?: string }).detail ?? body } catch { return body }
-}
 
 function StepCell({ n, title, hint, done, running, children }: { n: number; title: string; hint: string; done: boolean; running: boolean; children: React.ReactNode }) {
   return (
@@ -67,8 +63,8 @@ export default function Circulars() {
     fd.append('file', file)
     Object.entries(form).forEach(([k, v]) => fd.append(k, v))
     try {
-      const res = await fetch('/api/circulars', { method: 'POST', body: fd, headers: { 'X-Role': getRole() } })
-      if (!res.ok) throw new Error(await detail(res))
+      const res = await authFetch('/circulars', { method: 'POST', body: fd })
+      if (!res.ok) throw new Error(await errorText(res))
       const j = (await res.json()) as { title: string; page_count: number }
       toast(`Loaded "${j.title}" (${j.page_count} pages). Run step 1 to extract its obligations.`, 'ok')
       setFile(null)
@@ -93,8 +89,8 @@ export default function Circulars() {
       if (q.size) path += `?${q}`
     }
     try {
-      const res = await fetch(`/api${path}`, { method: 'POST', headers: { 'X-Role': getRole() } })
-      if (!res.ok) throw new Error(await detail(res))
+      const res = await authFetch(path, { method: 'POST' })
+      if (!res.ok) throw new Error(await errorText(res))
       const j = await res.json()
       const text = step === 'process'
         ? `Extracted ${j.new_obligations} new obligations (${j.low_confidence} flagged for careful review).`

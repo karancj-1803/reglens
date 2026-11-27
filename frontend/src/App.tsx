@@ -1,11 +1,14 @@
-import { lazy, Suspense, useState } from 'react'
-import { Link, NavLink, Navigate, Route, Routes } from 'react-router-dom'
-import { getRole, setRole, type Role } from './api'
-import Review from './pages/Review'
-import { Icon, Skeleton, Toaster, cx } from './ui'
+import { lazy, Suspense, type ReactNode } from 'react'
+import { Link, NavLink, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
+import { ROLE_LABEL, signOut, useSession } from './api'
+import Landing from './pages/Landing'
+import { Badge, Icon, Skeleton, Toaster, cx } from './ui'
 
-// Review is the daily landing screen, so it ships in the entry bundle. The rest load on first visit;
-// this keeps recharts (Dashboard only) out of the Review path.
+// The landing page is the entry bundle. Everything behind sign-in loads on first visit, which also
+// keeps recharts (Dashboard only) out of every other path.
+const Login = lazy(() => import('./pages/Login'))
+const Signup = lazy(() => import('./pages/Signup'))
+const Review = lazy(() => import('./pages/Review'))
 const Circulars = lazy(() => import('./pages/Circulars'))
 const Amendments = lazy(() => import('./pages/Amendments'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
@@ -19,12 +22,6 @@ const NAV = [
   { to: '/audit', label: 'Audit log', icon: 'ledger' },
 ]
 
-const ROLES: { value: Role; label: string }[] = [
-  { value: 'officer', label: 'Compliance Officer' },
-  { value: 'control_owner', label: 'Control Owner' },
-  { value: 'head_of_compliance', label: 'Head of Compliance' },
-]
-
 function PageFallback() {
   return (
     <div className="space-y-4" aria-busy="true">
@@ -36,8 +33,17 @@ function PageFallback() {
   )
 }
 
-export default function App() {
-  const [role, setRoleState] = useState<Role>(getRole())
+/** Everything under the guard needs a session. The API enforces this too; this only picks the screen. */
+function RequireAuth({ children }: { children: ReactNode }) {
+  const session = useSession()
+  const location = useLocation()
+  if (!session) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
+  return children
+}
+
+function AppShell() {
+  const session = useSession()
+  const user = session?.user
   return (
     <div className="min-h-dvh bg-paper text-ink">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-brand focus:px-3 focus:py-2 focus:text-sm focus:text-white">
@@ -46,7 +52,7 @@ export default function App() {
       <header className="sticky top-0 z-40 border-b border-line bg-surface/95 backdrop-blur">
         {/* From lg the nav sits inline; below lg it wraps to its own row of labelled tabs, so no section is an unlabelled icon. */}
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-3 px-4 sm:gap-x-6 sm:px-6">
-          <Link to="/review" className="flex h-14 shrink-0 items-center gap-2.5" aria-label="RegLens home">
+          <Link to="/" className="flex h-14 shrink-0 items-center gap-2.5" aria-label="RegLens home">
             <span className="grid h-8 w-8 place-items-center rounded-lg bg-brand text-white shadow-sm">
               <Icon name="shield" className="h-[18px] w-[18px]" />
             </span>
@@ -72,30 +78,52 @@ export default function App() {
             <p className="hidden items-center gap-1.5 text-xs text-muted xl:flex">
               <Icon name="spark" className="h-3.5 w-3.5 text-accent" />AI proposes, the officer decides
             </p>
-            <label htmlFor="role" className="sr-only">Viewing as</label>
-            <select id="role" value={role}
-              onChange={(e) => { setRole(e.target.value as Role); setRoleState(e.target.value as Role) }}
-              className="h-8 max-w-44 rounded-lg border border-line-strong bg-surface px-2 text-xs font-medium text-ink shadow-sm transition-[border-color,box-shadow] duration-150 hover:border-faint focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 sm:max-w-none sm:text-sm">
-              {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-            </select>
+            {user && (
+              <div className="flex items-center gap-2.5">
+                <div className="hidden min-w-0 text-right leading-tight sm:block">
+                  <p className="max-w-40 truncate text-sm font-medium">{user.name || user.email}</p>
+                  <p className="text-xs text-muted">{ROLE_LABEL[user.role]}</p>
+                </div>
+                <Badge tone="brand" className="sm:hidden">{ROLE_LABEL[user.role]}</Badge>
+                <button type="button" onClick={signOut}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted ring-1 ring-inset ring-line-strong transition-colors hover:bg-paper hover:text-ink sm:text-sm">
+                  <Icon name="logout" className="h-4 w-4" />Sign out
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </header>
 
       <main id="main" className="mx-auto w-full max-w-[1600px] px-4 py-5 sm:px-6">
         <Suspense fallback={<PageFallback />}>
-          <Routes key={role}>
-            <Route path="/" element={<Navigate to="/review" replace />} />
+          {/* Keyed by user so a different account never sees the previous account's loaded state. */}
+          <Outlet key={user?.id} />
+        </Suspense>
+      </main>
+    </div>
+  )
+}
+
+export default function App() {
+  return (
+    <>
+      <Suspense fallback={<div className="min-h-dvh bg-paper" aria-busy="true" />}>
+        <Routes>
+          <Route path="/" element={<Landing />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/signup" element={<Signup />} />
+          <Route element={<RequireAuth><AppShell /></RequireAuth>}>
             <Route path="/review" element={<Review />} />
             <Route path="/circulars" element={<Circulars />} />
             <Route path="/amendments" element={<Amendments />} />
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/audit" element={<AuditLog />} />
-            <Route path="*" element={<Navigate to="/review" replace />} />
-          </Routes>
-        </Suspense>
-      </main>
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
       <Toaster />
-    </div>
+    </>
   )
 }

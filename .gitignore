@@ -11,3 +11,4 @@ data/circulars/*.pdf
 data/*.bak
 data/*.log
 data/models/
+data/.auth_secret

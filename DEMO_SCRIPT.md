@@ -11,7 +11,7 @@ Numbers below were true when this was written (241 findings from two real circul
    cd D:\reglens\frontend; npm run dev
    ```
 2. **Go offline-safe.** In `.env` set `LLM_PRIMARY=cache_only`, then restart the API. Nothing in this runbook needs a live LLM; every response is replayed from `data/cache/`. If anything tries the network it fails loudly instead of hanging.
-3. **Check the state** at `http://localhost:5173/dashboard`: 241 obligations, about 228 pending, 11 approved, 1 edited, 1 rejected. Role (top right) = **Compliance Officer**.
+3. **Check the state** at `http://localhost:5173/dashboard`: 241 obligations, about 228 pending, 11 approved, 1 edited, 1 rejected. Sign in as the **Compliance Officer** demo account (one click on the sign-in page); the role shows top right.
 4. **Reset if you have rehearsed** (stop the API first):
    ```powershell
    copy D:\reglens\data\reglens.pre-demo.bak D:\reglens\data\reglens.db     # back to all-pending

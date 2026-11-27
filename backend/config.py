@@ -25,6 +25,16 @@ LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "60"))
 # Demo-only tools (the hallucination tripwire injects fake findings). Set DEMO_TOOLS=0 for real use.
 DEMO_TOOLS = os.getenv("DEMO_TOOLS", "1") == "1"
 
+# Authentication. AUTH_REQUIRED=0 turns enforcement off (tests and local scripts only): the API then
+# trusts the legacy X-Role header. Tokens are HMAC-signed with AUTH_SECRET (generated into
+# data/.auth_secret on first run when unset) and expire after AUTH_TOKEN_TTL_H hours.
+AUTH_REQUIRED = os.getenv("AUTH_REQUIRED", "1") == "1"
+AUTH_SECRET = os.getenv("AUTH_SECRET", "")
+AUTH_TOKEN_TTL_H = float(os.getenv("AUTH_TOKEN_TTL_H", "12"))
+# Accounts seeded on first start when the users table is empty. In demo mode the password defaults to
+# "reglens-demo"; otherwise set SEED_PASSWORD or no account is created.
+SEED_PASSWORD = os.getenv("SEED_PASSWORD") or ("reglens-demo" if DEMO_TOOLS else "")
+
 # Confidence model (PRD section 7)
 W_LLM, W_QUOTE, W_MAP = 0.4, 0.4, 0.2
 LOW_CONFIDENCE_THRESHOLD = 0.6
