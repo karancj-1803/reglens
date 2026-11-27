@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api, getRole, openFile, useAuthedImage } from '../api'
+import UploadFlow from '../UploadFlow'
 import {
   AiBadge, Badge, Button, Callout, ConfidenceMeter, CoverageBadge, EmptyState, Icon, Kbd, KbdLight, Panel,
   SectionLabel, SeverityBadge, Skeleton, StatusBadge, buttonCls, confidenceTone, controlCls, cx, toast, useTitle,
@@ -61,6 +62,8 @@ export default function Review() {
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [loadError, setLoadError] = useState('')
   const [circs, setCircs] = useState<Circ[]>([])
+  const [circsKnown, setCircsKnown] = useState(false) // true once we know whether this user has any circulars
+  const [noCircs, setNoCircs] = useState(false)
   const [filters, setFilters] = useState({ status: 'pending', circular: 'all', coverage: 'all', severity: 'all', sort: 'confidence' })
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [history, setHistory] = useState<AuditRow[]>([])
@@ -111,7 +114,11 @@ export default function Review() {
   }, [filters])
 
   useEffect(() => { void load() }, [load])
-  useEffect(() => { api<Circ[]>('/circulars').then(setCircs).catch(() => undefined) }, [])
+  const loadCircs = useCallback(() => api<Circ[]>('/circulars')
+    .then((c) => { setCircs(c); setNoCircs(c.length === 0) })
+    .catch(() => undefined)
+    .finally(() => setCircsKnown(true)), [])
+  useEffect(() => { void loadCircs() }, [loadCircs])
 
   const sel = useMemo(() => rows.find((r) => r.id === selectedId) ?? null, [rows, selectedId])
 
@@ -243,6 +250,10 @@ export default function Review() {
   const sCls = cx(controlCls, 'h-8 text-xs')
   const selQuote = sel ? quoteEvidence(sel.confidence_breakdown.quote_match) : null
   const conf = sel ? confidenceTone(sel.confidence) : null
+
+  // A new account has no circulars: ask for one, run the pipeline, then show the findings.
+  if (!circsKnown) return <div className="space-y-4" aria-busy="true"><span className="sr-only">Loading</span><Skeleton className="h-8 w-64" /><Skeleton className="h-64 rounded-xl" /></div>
+  if (noCircs) return <UploadFlow onDone={() => { setLoadState('loading'); void loadCircs(); void load() }} />
 
   return (
     // Key events bubble here from the queue and finding panels; this div is not itself focusable.

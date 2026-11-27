@@ -4,6 +4,7 @@ import io
 import json
 import re
 import time
+import uuid
 from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,7 +12,7 @@ from pathlib import Path
 import pymupdf
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 import audit
@@ -82,6 +83,37 @@ def get_role(request: Request, x_role: str = Header(default="officer")) -> str:
     if x_role not in ROLES:
         raise HTTPException(400, f"X-Role must be one of {sorted(ROLES)}")
     return x_role
+
+
+DEMO_EMAILS = {e for e, _, _ in auth.SEED_USERS}
+
+
+def visible_circular_ids(request: Request, db: Session) -> list[int] | None:
+    """Circulars the signed-in user may see: their own uploads. The pre-loaded demo circulars (no owner)
+    are visible only to the seeded demo accounts, in demo mode. None means no restriction (auth off)."""
+    user = getattr(request.state, "user", None)
+    if user is None:
+        return None
+    cond = Circular.owner_id == user.id
+    if config.DEMO_TOOLS and user.email in DEMO_EMAILS:
+        cond = or_(cond, Circular.owner_id.is_(None))
+    return list(db.scalars(select(Circular.id).where(cond)))
+
+
+def require_circular(db: Session, request: Request, circular_id: int) -> Circular:
+    circ = db.get(Circular, circular_id)
+    ids = visible_circular_ids(request, db)
+    if not circ or (ids is not None and circular_id not in ids):
+        raise HTTPException(404, "Circular not found")  # 404, not 403: do not reveal that it exists
+    return circ
+
+
+def require_obligation(db: Session, request: Request, obligation_id: int) -> Obligation:
+    o = db.get(Obligation, obligation_id)
+    ids = visible_circular_ids(request, db)
+    if not o or (ids is not None and o.circular_id not in ids):
+        raise HTTPException(404, "Obligation not found")
+    return o
 
 
 # Failed sign-ins per email, in memory: 5 misses lock that email for 5 minutes (single-process dev server).
@@ -159,20 +191,23 @@ def _ob_dict(o: Obligation) -> dict:
 
 
 @app.post("/circulars")
-def upload_circular(file: UploadFile = File(...), title: str = Form(""), regulator: str = Form(""),
+def upload_circular(request: Request, file: UploadFile = File(...), title: str = Form(""), regulator: str = Form(""),
                     issue_date: str = Form(""), db: Session = Depends(get_db),
                     role: str = Depends(get_role)):
     if not (file.filename or "").lower().endswith(".pdf"):
         raise HTTPException(400, "Upload a .pdf file")
-    dest = config.CIRCULARS_DIR / Path(file.filename).name
+    # A unique prefix, so two users uploading the same filename never overwrite each other.
+    dest = config.CIRCULARS_DIR / f"{uuid.uuid4().hex[:8]}_{Path(file.filename).name}"
     dest.write_bytes(file.file.read())
     try:
         pages = parse_pdf(dest)
     except ScannedPdfError as e:
         dest.unlink(missing_ok=True)
         raise HTTPException(422, str(e))
-    circ = Circular(title=title or dest.stem, regulator=regulator, issue_date=issue_date or None,
-                    file_path=str(dest), file_sha256=sha256_file(dest), page_count=len(pages))
+    user = getattr(request.state, "user", None)
+    circ = Circular(title=title or Path(file.filename).stem, regulator=regulator, issue_date=issue_date or None,
+                    file_path=str(dest), file_sha256=sha256_file(dest), page_count=len(pages),
+                    owner_id=user.id if user else None)
     circ.pages = [Page(page_no=n, text=t) for n, t in pages]
     db.add(circ)
     db.flush()
@@ -182,7 +217,8 @@ def upload_circular(file: UploadFile = File(...), title: str = Form(""), regulat
 
 
 @app.get("/circulars")
-def list_circulars(db: Session = Depends(get_db)):
+def list_circulars(request: Request, db: Session = Depends(get_db)):
+    ids = visible_circular_ids(request, db)
     counts = dict(db.execute(select(Obligation.circular_id, func.count()).group_by(Obligation.circular_id)).all())
     mapped = dict(db.execute(select(Obligation.circular_id, func.count())
                              .join(Mapping, Mapping.obligation_id == Obligation.id)
@@ -193,14 +229,12 @@ def list_circulars(db: Session = Depends(get_db)):
              "page_count": c.page_count, "obligation_count": counts.get(c.id, 0),
              "analysed_count": mapped.get(c.id, 0), "pending_count": pending.get(c.id, 0),
              "summary": json.loads(c.summary) if c.summary else None}
-            for c in db.scalars(select(Circular).order_by(Circular.id))]
+            for c in db.scalars(select(Circular).where(*([Circular.id.in_(ids)] if ids is not None else [])).order_by(Circular.id))]
 
 
 @app.post("/circulars/{circular_id}/summary")
-def summarise_circular(circular_id: int, db: Session = Depends(get_db), role: str = Depends(get_role)):
-    circ = db.get(Circular, circular_id)
-    if not circ:
-        raise HTTPException(404, "Circular not found")
+def summarise_circular(request: Request, circular_id: int, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    circ = require_circular(db, request, circular_id)
     try:
         points = summarise(db, circ)
     except CacheMiss as e:
@@ -212,11 +246,9 @@ def summarise_circular(circular_id: int, db: Session = Depends(get_db), role: st
 
 
 @app.post("/circulars/{circular_id}/process")
-def process_circular(circular_id: int, first_page: int = 1, last_page: int | None = None,
+def process_circular(request: Request, circular_id: int, first_page: int = 1, last_page: int | None = None,
                      db: Session = Depends(get_db), role: str = Depends(get_role)):
-    circ = db.get(Circular, circular_id)
-    if not circ:
-        raise HTTPException(404, "Circular not found")
+    circ = require_circular(db, request, circular_id)
     try:
         created = extract_circular(db, circ, first_page=first_page, last_page=last_page)
     except CacheMiss as e:
@@ -256,11 +288,14 @@ def _enrich(db: Session, obs: list[Obligation]) -> list[dict]:
 
 
 @app.get("/obligations")
-def list_obligations(circular_id: int | None = None, status: str | None = None,
+def list_obligations(request: Request, circular_id: int | None = None, status: str | None = None,
                      coverage: str | None = None, severity: str | None = None,
                      sort: str = "confidence", db: Session = Depends(get_db)):
     """sort=confidence (default, lowest first so doubtful findings reach the officer first) or priority."""
     q = select(Obligation)
+    ids = visible_circular_ids(request, db)
+    if ids is not None:
+        q = q.where(Obligation.circular_id.in_(ids))
     if circular_id:
         q = q.where(Obligation.circular_id == circular_id)
     if status:
@@ -276,8 +311,8 @@ def list_obligations(circular_id: int | None = None, status: str | None = None,
 
 
 @app.get("/obligations/{obligation_id}")
-def get_obligation(obligation_id: int, db: Session = Depends(get_db)):
-    o = db.get(Obligation, obligation_id)
+def get_obligation(request: Request, obligation_id: int, db: Session = Depends(get_db)):
+    o = require_obligation(db, request, obligation_id)
     if not o:
         raise HTTPException(404, "Obligation not found")
     return _enrich(db, [o])[0]
@@ -292,12 +327,12 @@ def _snapshot(o: Obligation) -> dict:
 
 
 @app.patch("/obligations/{obligation_id}")
-def review_obligation(obligation_id: int, body: ObligationPatch, db: Session = Depends(get_db),
+def review_obligation(request: Request, obligation_id: int, body: ObligationPatch, db: Session = Depends(get_db),
                       role: str = Depends(get_role)):
     """The human gate (FR7, FR8): only the Compliance Officer decides, and every decision is audited."""
     if role != "officer":
         raise HTTPException(403, "Only the Compliance Officer can approve, edit or reject findings")
-    o = db.get(Obligation, obligation_id)
+    o = require_obligation(db, request, obligation_id)
     if not o:
         raise HTTPException(404, "Obligation not found")
     before = _snapshot(o)
@@ -345,9 +380,9 @@ def _highlight_rects(page: "pymupdf.Page", quote: str) -> list:
 
 
 @app.get("/obligations/{obligation_id}/page-image")
-def page_image(obligation_id: int, dpi: int = 110, db: Session = Depends(get_db)):
+def page_image(request: Request, obligation_id: int, dpi: int = 110, db: Session = Depends(get_db)):
     """The source page as a PNG with the quoted clause highlighted (the proof the officer checks)."""
-    o = db.get(Obligation, obligation_id)
+    o = require_obligation(db, request, obligation_id)
     circ = db.get(Circular, o.circular_id) if o else None
     if not o or not circ or not Path(circ.file_path).is_file():
         raise HTTPException(404, "Source page not available")
@@ -372,10 +407,14 @@ def _require_demo_officer(role: str) -> None:
 
 
 @app.post("/debug/tripwire")
-def run_tripwire(circular_id: int | None = None, db: Session = Depends(get_db), role: str = Depends(get_role)):
+def run_tripwire(request: Request, circular_id: int | None = None, db: Session = Depends(get_db), role: str = Depends(get_role)):
     """Inject a fabricated clause and let the real verifier catch it (stand-out feature S1)."""
     _require_demo_officer(role)
-    circ = db.get(Circular, circular_id) if circular_id else db.scalars(select(Circular).order_by(Circular.id)).first()
+    if circular_id:
+        circ = require_circular(db, request, circular_id)
+    else:
+        ids = visible_circular_ids(request, db)
+        circ = db.scalars(select(Circular).where(*([Circular.id.in_(ids)] if ids is not None else [])).order_by(Circular.id)).first()
     if not circ or not circ.pages:
         raise HTTPException(404, "Load a circular first")
     return tripwire.inject(db, circ, role)
@@ -388,8 +427,10 @@ def clear_tripwire(db: Session = Depends(get_db), role: str = Depends(get_role))
 
 
 @app.get("/diff")
-def amendment_diff(old_id: int, new_id: int, notes: bool = True, db: Session = Depends(get_db)):
+def amendment_diff(request: Request, old_id: int, new_id: int, notes: bool = True, db: Session = Depends(get_db)):
     """What changed between two versions of a circular (S2). Read-only; notes need the LLM but the diff does not."""
+    require_circular(db, request, old_id)
+    require_circular(db, request, new_id)
     try:
         return diffmod.compute(db, old_id, new_id, notes=notes)
     except ValueError as e:
@@ -397,10 +438,12 @@ def amendment_diff(old_id: int, new_id: int, notes: bool = True, db: Session = D
 
 
 @app.post("/diff/apply")
-def apply_amendment(body: DiffApply, db: Session = Depends(get_db), role: str = Depends(get_role)):
+def apply_amendment(request: Request, body: DiffApply, db: Session = Depends(get_db), role: str = Depends(get_role)):
     """Flag approved actions the amendment invalidates and optionally carry decisions on unchanged clauses forward."""
     if role != "officer":
         raise HTTPException(403, "Only the Compliance Officer can apply an amendment")
+    require_circular(db, request, body.old_id)
+    require_circular(db, request, body.new_id)
     try:
         result = diffmod.apply_impact(db, body.old_id, body.new_id, role, body.carry_forward)
     except ValueError as e:
@@ -410,11 +453,10 @@ def apply_amendment(body: DiffApply, db: Session = Depends(get_db), role: str = 
 
 
 @app.post("/circulars/{circular_id}/analyze")
-def analyze_circular(circular_id: int, limit: int | None = None, db: Session = Depends(get_db),
+def analyze_circular(request: Request, circular_id: int, limit: int | None = None, db: Session = Depends(get_db),
                      role: str = Depends(get_role)):
     """Map to controls, analyse gaps, draft actions. `limit` caps obligations per call (quota-friendly)."""
-    if not db.get(Circular, circular_id):
-        raise HTTPException(404, "Circular not found")
+    require_circular(db, request, circular_id)
     try:
         mapped = map_and_gap(db, circular_id, limit=limit)
         drafted = draft_actions(db, circular_id, limit=limit)
@@ -427,9 +469,12 @@ def analyze_circular(circular_id: int, limit: int | None = None, db: Session = D
 
 
 @app.get("/dashboard")
-def dashboard(circular_id: int | None = None, db: Session = Depends(get_db)):
+def dashboard(request: Request, circular_id: int | None = None, db: Session = Depends(get_db)):
     """Aggregates for the Head of Compliance (FR9). "Open" means not rejected."""
     q = select(Obligation)
+    ids = visible_circular_ids(request, db)
+    if ids is not None:
+        q = q.where(Obligation.circular_id.in_(ids))
     if circular_id:
         q = q.where(Obligation.circular_id == circular_id)
     obs = db.scalars(q).all()
@@ -500,9 +545,12 @@ def _csv_safe(v: object) -> str:
 
 
 @app.get("/export")
-def export_action_plan(circular_id: int | None = None, db: Session = Depends(get_db)):
+def export_action_plan(request: Request, circular_id: int | None = None, db: Session = Depends(get_db)):
     """CSV of the officer-approved (or edited) findings with their mapping and drafted task (FR11)."""
     q = select(Obligation).where(Obligation.status.in_(["approved", "edited"]), Obligation.is_synthetic.is_(False))
+    ids = visible_circular_ids(request, db)
+    if ids is not None:
+        q = q.where(Obligation.circular_id.in_(ids))
     if circular_id:
         q = q.where(Obligation.circular_id == circular_id)
     obs = db.scalars(q.order_by(Obligation.circular_id, Obligation.id)).all()
@@ -524,9 +572,16 @@ def export_action_plan(circular_id: int | None = None, db: Session = Depends(get
 
 
 @app.get("/audit")
-def list_audit(db: Session = Depends(get_db), limit: int = 200, entity: str | None = None,
+def list_audit(request: Request, db: Session = Depends(get_db), limit: int = 200, entity: str | None = None,
                entity_id: int | None = None, actor: str | None = None):
     q = select(AuditLog)
+    ids = visible_circular_ids(request, db)
+    if ids is not None:  # only the history of the user's own circulars, their obligations and actions
+        ob_ids = select(Obligation.id).where(Obligation.circular_id.in_(ids))
+        act_ids = select(Action.id).where(Action.obligation_id.in_(ob_ids))
+        q = q.where(or_((AuditLog.entity == "circular") & AuditLog.entity_id.in_(ids),
+                        (AuditLog.entity == "obligation") & AuditLog.entity_id.in_(ob_ids),
+                        (AuditLog.entity == "action") & AuditLog.entity_id.in_(act_ids)))
     if entity:
         q = q.where(AuditLog.entity == entity)
     if entity_id is not None:

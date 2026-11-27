@@ -38,6 +38,7 @@ class Circular(Base):
     page_count: Mapped[int] = mapped_column(Integer, default=0)
     supersedes_id: Mapped[int | None] = mapped_column(ForeignKey("circulars.id"), nullable=True)  # S2
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)  # FR10
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)  # NULL = pre-loaded demo data
     pages: Mapped[list["Page"]] = relationship(back_populates="circular", cascade="all, delete-orphan")
 
 
@@ -142,3 +143,8 @@ SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 def init_db() -> None:
     Base.metadata.create_all(engine)
+    # create_all never alters an existing table: add columns introduced after the first release.
+    with engine.begin() as conn:
+        cols = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(circulars)")} if engine.dialect.name == "sqlite" else set()
+        if cols and "owner_id" not in cols:
+            conn.exec_driver_sql("ALTER TABLE circulars ADD COLUMN owner_id INTEGER REFERENCES users(id)")

@@ -27,7 +27,7 @@ const STATUS = {
 }
 const AXIS = { fontSize: 12, fill: 'var(--color-muted)' }
 const TOOLTIP = {
-  cursor: { fill: 'rgb(28 36 48 / 0.04)' },
+  cursor: { fill: 'var(--color-neutral-soft)', opacity: 0.6 },
   contentStyle: { borderRadius: 8, border: '1px solid var(--color-line)', fontSize: 12, boxShadow: 'var(--shadow-pop)' },
   labelStyle: { color: 'var(--color-ink)', fontWeight: 600 },
   itemStyle: { color: 'var(--color-ink)' }, // Recharts tints item text with the series colour by default
@@ -82,6 +82,12 @@ export default function Dashboard() {
   )
 
   const t = data.totals
+  if (t.obligations === 0) return (
+    <>{header}<EmptyState icon="inbox" title="No findings yet"
+      action={<Link to="/review" className={buttonCls('primary')}>Upload a circular</Link>}>
+      Upload a circular and RegLens will extract its obligations and compare them with your controls. The results will appear here.
+    </EmptyState></>
+  )
   const statusData = Object.entries(data.by_status).map(([name, value]) => ({ name, value }))
   const statusTotal = statusData.reduce((a, s) => a + s.value, 0)
 

@@ -188,7 +188,7 @@ def test_only_the_officer_can_apply_and_bad_input_is_rejected(env):
     body = {"old_id": ids["old"], "new_id": ids["new"]}
     assert client.post("/diff/apply", json=body, headers={"X-Role": "head_of_compliance"}).status_code == 403
     assert client.get("/diff", params={"old_id": 1, "new_id": 1}).status_code == 400
-    assert client.get("/diff", params={"old_id": 1, "new_id": 999}).status_code == 400
+    assert client.get("/diff", params={"old_id": 1, "new_id": 999}).status_code == 404
 
 
 def test_identical_duplicate_clauses_pair_one_to_one(env):

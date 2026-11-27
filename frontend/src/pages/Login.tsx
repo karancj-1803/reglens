@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { ROLE_LABEL, demoAccounts, signIn, useSession, type DemoAccounts } from '../api'
-import { Button, Callout, Field, Icon, controlCls, cx, useTitle } from '../ui'
+import { AuthShell, Button, Callout, Field, Icon, controlCls, cx, useTitle } from '../ui'
 
 export default function Login() {
   useTitle('Sign in')
@@ -39,16 +39,13 @@ export default function Login() {
   }
 
   return (
-    <div className="grid min-h-dvh bg-paper text-ink lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-      <main id="main" className="flex flex-col px-6 py-6 sm:px-10">
-        <Link to="/" className="flex w-fit items-center gap-2.5 py-1" aria-label="RegLens home">
-          <span className="grid h-8 w-8 place-items-center rounded-lg bg-brand text-white shadow-sm"><Icon name="shield" className="h-[18px] w-[18px]" /></span>
-          <span className="font-serif text-lg font-semibold tracking-tight">RegLens</span>
-        </Link>
-
-        <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-10">
-          <h1 className="font-serif text-[30px] font-semibold leading-tight tracking-tight">Sign in</h1>
-          <p className="mt-1.5 text-sm text-muted">Use your RegLens account to open the review workspace.</p>
+    <AuthShell points={[
+      { icon: 'file', text: 'Every finding quotes the circular and points to the page.' },
+      { icon: 'review', text: 'Nothing is approved until a Compliance Officer decides.' },
+      { icon: 'ledger', text: 'Each decision is written to a tamper-evident audit log.' },
+    ]}>
+          <h1 className="font-serif text-[34px] font-semibold leading-tight tracking-tight">Welcome back</h1>
+          <p className="mt-1.5 text-sm text-muted">Sign in to open the review workspace.</p>
 
           <form onSubmit={onSubmit} className="mt-6 grid gap-4" noValidate>
             {error && <Callout tone="danger" title="Could not sign in">{error}</Callout>}
@@ -66,7 +63,7 @@ export default function Login() {
                 </button>
               </div>
             </Field>
-            <Button type="submit" variant="primary" loading={busy === 'form'} disabled={!!busy || !email.trim() || !password} className="h-10 w-full">
+            <Button type="submit" variant="primary" loading={busy === 'form'} disabled={!!busy || !email.trim() || !password} size="lg" className="w-full">
               Sign in
             </Button>
           </form>
@@ -74,7 +71,7 @@ export default function Login() {
           <p className="mt-6 text-sm text-muted">New to RegLens? <Link to="/signup" className="font-medium text-brand underline underline-offset-2">Create an account</Link></p>
 
           {demo.accounts.length > 0 && (
-            <section aria-labelledby={`${uid}-demo`} className="mt-8 rounded-xl border border-line bg-surface p-4 shadow-card">
+            <section aria-labelledby={`${uid}-demo`} className="mt-8 rounded-2xl border border-line bg-surface p-4 shadow-card">
               <h2 id={`${uid}-demo`} className="text-sm font-semibold">Demo accounts</h2>
               <p className="mt-0.5 text-xs text-muted">Demo mode is on. Pick a role to see what it can do; the approval buttons only work for the Compliance Officer.</p>
               <ul className="mt-3 grid gap-2">
@@ -93,22 +90,6 @@ export default function Login() {
               </ul>
             </section>
           )}
-        </div>
-
-        <p className="text-xs text-faint">AI output in RegLens is labelled until an officer approves it.</p>
-      </main>
-
-      <aside aria-hidden="true" className="relative hidden overflow-hidden bg-brand text-white lg:block">
-        <div className="absolute inset-0 opacity-[0.07]" style={{ backgroundImage: 'repeating-linear-gradient(0deg, #fff 0 1px, transparent 1px 28px)' }} />
-        <div className="relative flex h-full flex-col justify-center gap-8 p-14 xl:p-20">
-          <p className="font-serif text-3xl leading-snug xl:text-4xl">The AI proposes.<br />The officer decides.</p>
-          <ul className="grid max-w-md gap-4 text-sm text-white/85">
-            <li className="flex gap-3"><Icon name="file" className="mt-0.5 h-5 w-5 text-accent" />Every finding quotes the circular and points to the page.</li>
-            <li className="flex gap-3"><Icon name="review" className="mt-0.5 h-5 w-5 text-accent" />Nothing is approved until a Compliance Officer decides.</li>
-            <li className="flex gap-3"><Icon name="ledger" className="mt-0.5 h-5 w-5 text-accent" />Each decision is written to a tamper-evident audit log.</li>
-          </ul>
-        </div>
-      </aside>
-    </div>
+    </AuthShell>
   )
 }

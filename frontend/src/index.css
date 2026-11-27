@@ -1,107 +1,246 @@
 @import "tailwindcss";
 
 /*
-  RegLens design tokens. A quiet, dense "regulatory ledger" look for repeated daily use:
-  warm paper, ink-blue brand, a serif for page titles, and semantic colours that carry meaning
-  (severity, coverage, review status). System font stacks only, so it works offline in the demo.
-  Text colours on white meet WCAG AA (muted #566170 = 6.4:1, faint #667180 = 5.0:1).
+  RegLens design system: "Compliance. Confidently."
+  Ink Navy chrome, Teal action colour, Amber and Brick for severity, an off-white canvas.
+  Plus Jakarta Sans for the interface, Source Serif for titles and figures.
+
+  Every colour is a CSS variable with a light and a dark value (--c-*), exposed to Tailwind as
+  --color-*. The theme is set on <html data-theme="light|dark"> by src/theme.ts before first paint.
+  Text pairs meet WCAG AA in both themes.
 */
 @theme {
-  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-serif: "Source Serif 4 Variable", "Iowan Old Style", Georgia, serif;
   --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
 
-  --color-paper: #f5f4ef;
-  --color-surface: #ffffff;
-  --color-line: #e3e0d7;
-  --color-line-strong: #cbc7ba;
-  --color-ink: #1c2430;
-  --color-muted: #566170;
-  --color-faint: #667180;
+  --color-paper: var(--c-paper);
+  --color-surface: var(--c-surface);
+  --color-raised: var(--c-raised);
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-ink: var(--c-ink);
+  --color-muted: var(--c-muted);
+  --color-faint: var(--c-faint);
 
-  --color-brand: #1f3d5c;
-  --color-brand-hover: #173049;
-  --color-brand-soft: #e8eef5;
-  --color-accent: #e8b923;
-  --color-accent-soft: #fff6d6;
+  --color-navy: var(--c-navy);
+  --color-navy-2: var(--c-navy-2);
+  --color-on-navy: #eaf0f8;
 
-  --color-danger: #b42318;
-  --color-danger-hover: #8f1d14;
-  --color-danger-soft: #fdecea;
-  --color-warn: #8f5400;
-  --color-warn-soft: #fdf0d3;
-  --color-ok: #17774a;
-  --color-ok-hover: #10603b;
-  --color-ok-soft: #e4f3ea;
-  --color-info: #1d5fa8;
-  --color-info-soft: #e6effa;
-  --color-neutral-soft: #eceff3;
+  --color-brand: var(--c-brand);
+  --color-brand-hover: var(--c-brand-hover);
+  --color-brand-soft: var(--c-brand-soft);
+  --color-on-brand: var(--c-on-brand);
+  --color-accent: var(--c-accent);
+  --color-accent-soft: var(--c-accent-soft);
 
-  /* Data-viz fills: every one is >= 3:1 on white (WCAG 1.4.11). Legend and tooltip text stays ink. */
-  --color-sev-high: #b42318;      /* 6.6:1 */
-  --color-sev-medium: #b7740a;    /* 3.8:1 */
-  --color-sev-low: #7b8694;       /* 3.7:1 */
-  --color-status-pending: #7b8694;
-  --color-status-approved: #17774a;
-  --color-status-edited: #1d5fa8;
-  --color-status-rejected: #3d4654;
+  --color-danger: var(--c-danger);
+  --color-danger-hover: var(--c-danger-hover);
+  --color-danger-soft: var(--c-danger-soft);
+  --color-danger-fill: var(--c-danger-fill);
+  --color-warn: var(--c-warn);
+  --color-warn-soft: var(--c-warn-soft);
+  --color-ok: var(--c-ok);
+  --color-ok-hover: var(--c-ok-hover);
+  --color-ok-soft: var(--c-ok-soft);
+  --color-ok-fill: var(--c-ok-fill);
+  --color-info: var(--c-info);
+  --color-info-soft: var(--c-info-soft);
+  --color-neutral-soft: var(--c-neutral-soft);
 
-  /* Icon tints for the dark toast surface (ink); all well above 3:1 on #1c2430. */
+  /* Data-viz fills (>= 3:1 against the surface in each theme). */
+  --color-sev-high: var(--c-sev-high);
+  --color-sev-medium: var(--c-sev-medium);
+  --color-sev-low: var(--c-sev-low);
+  --color-status-pending: var(--c-sev-low);
+  --color-status-approved: var(--c-ok-fill);
+  --color-status-edited: var(--c-info);
+  --color-status-rejected: var(--c-status-rejected);
+
+  --color-toast: var(--c-toast);
   --color-on-ink-danger: #f4a59c;
   --color-on-ink-ok: #84d6ab;
   --color-on-ink-info: #9cc4f2;
 
-  --shadow-card: 0 1px 2px rgb(28 36 48 / 0.05), 0 0 0 1px rgb(28 36 48 / 0.02);
-  --shadow-pop: 0 8px 24px rgb(28 36 48 / 0.18), 0 2px 6px rgb(28 36 48 / 0.12);
+  --shadow-card: var(--s-card);
+  --shadow-pop: var(--s-pop);
+  --shadow-lift: var(--s-lift);
+}
+
+:root, :root[data-theme="light"] {
+  --c-paper: #f3f1ea;
+  --c-surface: #ffffff;
+  --c-raised: #fbfaf6;
+  --c-line: #e5e2d9;
+  --c-line-strong: #cfcbbe;
+  --c-ink: #14243a;
+  --c-muted: #4d5b6f;
+  --c-faint: #627084;
+
+  --c-navy: #14243a;
+  --c-navy-2: #1c3350;
+
+  --c-brand: #0e7a72;
+  --c-brand-hover: #0a655e;
+  --c-brand-soft: #e1f2f0;
+  --c-on-brand: #ffffff;
+  --c-accent: #d99a35;
+  --c-accent-soft: #fbefd9;
+
+  --c-danger: #b0463f;
+  --c-danger-hover: #923832;
+  --c-danger-soft: #fbe9e7;
+  --c-danger-fill: #b0463f;
+  --c-warn: #85560a;
+  --c-warn-soft: #fbefd6;
+  --c-ok: #17774a;
+  --c-ok-hover: #10603b;
+  --c-ok-soft: #e1f3e9;
+  --c-ok-fill: #17774a;
+  --c-info: #1d5fa8;
+  --c-info-soft: #e5eefa;
+  --c-neutral-soft: #ebeef2;
+
+  --c-sev-high: #b0463f;
+  --c-sev-medium: #b7740a;
+  --c-sev-low: #7b8694;
+  --c-status-rejected: #3d4654;
+
+  --c-toast: #14243a;
+
+  --s-card: 0 1px 2px rgb(20 36 58 / 0.05), 0 4px 14px -6px rgb(20 36 58 / 0.08);
+  --s-pop: 0 18px 40px -12px rgb(20 36 58 / 0.35), 0 4px 10px rgb(20 36 58 / 0.12);
+  --s-lift: 0 2px 4px rgb(20 36 58 / 0.05), 0 14px 30px -12px rgb(20 36 58 / 0.22);
+}
+
+:root[data-theme="dark"] {
+  --c-paper: #0b1523;
+  --c-surface: #112038;
+  --c-raised: #162a46;
+  --c-line: #223653;
+  --c-line-strong: #324b70;
+  --c-ink: #e8edf5;
+  --c-muted: #a4b2c7;
+  --c-faint: #8d9cb3;
+
+  --c-navy: #0a1424;
+  --c-navy-2: #12233b;
+
+  --c-brand: #3fc3b7;
+  --c-brand-hover: #5fd3c8;
+  --c-brand-soft: #0f3736;
+  --c-on-brand: #06211f;
+  --c-accent: #e8b050;
+  --c-accent-soft: #3a2d12;
+
+  --c-danger: #f08c85;
+  --c-danger-hover: #d0554d;
+  --c-danger-soft: #3b1f24;
+  --c-danger-fill: #b8453e;
+  --c-warn: #ebb85f;
+  --c-warn-soft: #3a2d12;
+  --c-ok: #5fd39c;
+  --c-ok-hover: #1c8a58;
+  --c-ok-soft: #10342b;
+  --c-ok-fill: #1b7f52;
+  --c-info: #86b9f2;
+  --c-info-soft: #12304f;
+  --c-neutral-soft: #1a2d48;
+
+  --c-sev-high: #e5766f;
+  --c-sev-medium: #e0a244;
+  --c-sev-low: #7f8ea6;
+  --c-status-rejected: #8394ad;
+
+  --c-toast: #223a5a;
+
+  --s-card: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 18px -8px rgb(0 0 0 / 0.5);
+  --s-pop: 0 20px 44px -12px rgb(0 0 0 / 0.7), 0 4px 10px rgb(0 0 0 / 0.4);
+  --s-lift: 0 2px 4px rgb(0 0 0 / 0.3), 0 16px 32px -12px rgb(0 0 0 / 0.65);
 }
 
 @layer base {
   html {
-    /* Keep focused or scrolled-to elements clear of the sticky header (WCAG 2.4.11):
-       two rows (≈106px) below lg, one 56px row from lg, plus breathing room. */
-    scroll-padding-top: 7.5rem;
+    scroll-padding-top: 5rem;
     color-scheme: light;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+  html[data-theme="dark"] { color-scheme: dark; }
   body {
     background: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans);
-    font-size: 0.875rem; /* 14px at the default size, and it scales with the user's browser setting */
-    line-height: 1.5;
-  }
-  @media (width >= 64rem) {
-    html { scroll-padding-top: 4.5rem; }
+    font-size: 0.875rem;
+    line-height: 1.55;
   }
   h1, h2, h3 { text-wrap: balance; }
   p, li { text-wrap: pretty; }
   :focus-visible {
     outline: 2px solid var(--color-brand);
     outline-offset: 2px;
-    border-radius: 4px;
+    border-radius: 6px;
   }
-  ::selection { background: var(--color-accent-soft); }
+  ::selection { background: var(--color-accent-soft); color: var(--color-ink); }
   button:not(:disabled) { cursor: pointer; }
   button:disabled { cursor: not-allowed; }
-  img { outline: 1px solid rgb(0 0 0 / 0.08); outline-offset: -1px; }
   * { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+
+  /* Data tables: quiet uppercase headers, a tinted header row, and a soft row hover. */
+  thead tr { background: var(--color-raised); }
+  th { font-size: 0.6875rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-faint); }
+  tbody tr { transition: background-color 120ms ease; }
+  tbody tr:hover { background: color-mix(in srgb, var(--color-brand) 5%, transparent); }
+}
+
+/* Theme cross-fade: only while the toggle is used, so first paint and normal navigation stay instant. */
+html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *::after {
+  transition: background-color 280ms ease, border-color 280ms ease, color 280ms ease, fill 280ms ease, stroke 280ms ease !important;
 }
 
 @keyframes toast-in {
-  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes fade-in {
-  from { opacity: 0; transform: translateY(4px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.toast-in { animation: toast-in 180ms ease-out both; }
-.fade-in { animation: fade-in 200ms ease-out both; }
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+.toast-in { animation: toast-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.fade-in { animation: fade-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.float-slow { animation: float-slow 7s ease-in-out infinite; }
+.skeleton {
+  background: linear-gradient(100deg, var(--color-neutral-soft) 30%, var(--color-raised) 50%, var(--color-neutral-soft) 70%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+
+/* Landing and auth atmosphere: navy field with a faint ruled grid and a teal glow. */
+.navy-field {
+  background:
+    radial-gradient(60rem 30rem at 85% -10%, rgb(14 122 114 / 0.35), transparent 60%),
+    radial-gradient(40rem 24rem at -10% 110%, rgb(217 154 53 / 0.14), transparent 60%),
+    linear-gradient(160deg, #14243a 0%, #0f1c30 100%);
+}
+.ruled {
+  background-image:
+    linear-gradient(to right, rgb(255 255 255 / 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.05) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse at 70% 30%, #000 20%, transparent 75%);
+}
 
 /*
   Reduced motion: remove movement, keep meaning. Entrances become plain fades, spinners become a slow
-  opacity pulse (so a multi-minute run still reads as "working"), and transitions become instant.
+  opacity pulse, and transitions become instant.
 */
 @keyframes fade-only { from { opacity: 0; } to { opacity: 1; } }
 @keyframes busy-pulse { 50% { opacity: 0.35; } }
@@ -111,6 +250,7 @@
     scroll-behavior: auto !important;
   }
   .toast-in, .fade-in { animation-name: fade-only; }
+  .float-slow, .skeleton { animation: none; }
   .animate-spin { animation: busy-pulse 1.6s ease-in-out infinite; }
   .animate-pulse { animation-duration: 3s; }
 }

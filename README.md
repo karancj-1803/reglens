@@ -24,6 +24,10 @@ The app opens on a landing page; the workspace needs an account. Users live in t
 
 On first start, with `DEMO_TOOLS=1`, three accounts are created (`officer@reglens.local`, `owner@reglens.local`, `head@reglens.local`) with the password `reglens-demo`, and the sign-in page offers them as one-click buttons. Outside demo mode set `SEED_PASSWORD` in `.env` before the first start, or create accounts with `auth.create_user`. Set `AUTH_SECRET` to keep tokens valid across deployments; otherwise one is generated into `data/.auth_secret`. Five failed sign-ins lock that email for five minutes. Tokens last 12 hours (`AUTH_TOKEN_TTL_H`).
 
+### Whose data is whose
+
+Every circular belongs to the account that uploaded it, and the review queue, dashboard, export and audit log show only that account's circulars. A new account starts empty: the Review page asks for a PDF, then reads it, extracts the obligations, compares them with the policies and control register, writes the summary and shows the findings. The circulars that shipped with the demo (no owner) are visible only to the three seeded demo accounts, and only while `DEMO_TOOLS=1`. Policies and the control register are shared by everyone. Teammates do not share circulars yet.
+
 Demo mode (no network): set `LLM_PRIMARY=cache_only` in `.env`. Responses are replayed from `data/cache/`.
 
 ## Demo

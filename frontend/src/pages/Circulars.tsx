@@ -24,7 +24,7 @@ function StepCell({ n, title, hint, done, running, children }: { n: number; titl
     <div className="flex flex-col gap-3 p-4">
       <div className="flex items-start gap-2.5">
         <span className={cx('mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-semibold',
-          done ? 'bg-ok text-white' : 'bg-neutral-soft text-muted')} aria-hidden="true">
+          done ? 'bg-ok-fill text-white' : 'bg-neutral-soft text-muted')} aria-hidden="true">
           {running ? <Spinner className="h-3.5 w-3.5" /> : done ? <Icon name="check" className="h-3.5 w-3.5" /> : n}
         </span>
         <div>
