@@ -1,0 +1,34 @@
+[project]
+name = "backend"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Karan C J", email = "chandrabosekaran@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "dateparser>=1.2",
+    "fastapi>=0.115",
+    "httpx>=0.27",
+    "numpy>=2.3",
+    "onnxruntime>=1.28.0",
+    "openpyxl>=3.1",
+    "pandas>=2.3",
+    "pydantic>=2.7",
+    "pymupdf>=1.26",
+    "pytest>=8.0",
+    "python-dotenv>=1.0",
+    "python-multipart>=0.0.9",
+    "rapidfuzz>=3.9",
+    "sqlalchemy>=2.0",
+    "tokenizers>=0.21",
+    "uvicorn[standard]>=0.30",
+]
+
+[project.scripts]
+backend = "backend:main"
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"
