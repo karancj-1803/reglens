@@ -1,5 +1,7 @@
-/* Shared UI kit: one small set of components so every screen looks like the same product. */
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+/* Shared UI kit: one small set of components so every screen looks like the same product.
+   Built on the rl-* tokens in styles/tokens.css: flat hairline borders, 6px panels, 4px tags. */
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { animate, motion, useInView, useReducedMotion } from 'motion/react'
 import { useTheme } from './theme'
@@ -34,6 +36,13 @@ const PATHS: Record<string, string> = {
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2',
   users: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M2.5 20a6.5 6.5 0 0 1 13 0 M16 4.5a3.5 3.5 0 0 1 0 6.5 M18 14.2a6.5 6.5 0 0 1 3.5 5.8',
   logout: 'M10 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4 M16 8l4 4-4 4 M20 12H9',
+  chevdown: 'M6 9l6 6 6-6',
+  expand: 'M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5',
+  arrowup: 'M12 19V5 M6 11l6-6 6 6',
+  plus: 'M12 5v14 M5 12h14',
+  copy: 'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
+  chat: 'M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z M8 9.5h8 M8 12.5h5',
+  scan: 'M4 8V5a1 1 0 0 1 1-1h3 M16 4h3a1 1 0 0 1 1 1v3 M20 16v3a1 1 0 0 1-1 1h-3 M8 20H5a1 1 0 0 1-1-1v-3 M7 12h10',
 }
 
 export function Icon({ name, className = 'h-4 w-4' }: { name: keyof typeof PATHS | string; className?: string }) {
@@ -57,18 +66,19 @@ export function Spinner({ className = 'h-4 w-4' }: { className?: string }) {
 /* ---------- Tones, badges ---------- */
 export type Tone = 'neutral' | 'brand' | 'danger' | 'warn' | 'ok' | 'info'
 const TONE: Record<Tone, string> = {
-  neutral: 'bg-neutral-soft text-muted ring-line-strong/60',
-  brand: 'bg-brand-soft text-brand ring-brand/20',
-  danger: 'bg-danger-soft text-danger ring-danger/25',
-  warn: 'bg-warn-soft text-warn ring-warn/25',
-  ok: 'bg-ok-soft text-ok ring-ok/25',
-  info: 'bg-info-soft text-info ring-info/25',
+  neutral: 'bg-rl-neutral-wash text-rl-muted border-rl-hairline',
+  brand: 'bg-rl-accent-wash text-rl-accent border-rl-accent/25',
+  danger: 'bg-rl-gap-wash text-rl-gap border-rl-gap/25',
+  warn: 'bg-rl-partial-wash text-rl-partial border-rl-partial/25',
+  ok: 'bg-rl-covered-wash text-rl-covered border-rl-covered/25',
+  info: 'bg-rl-neutral-wash text-rl-ink border-rl-divider',
 }
 
+/** Compact metadata tag: 4px corners, hairline border, tabular figures. */
 export function Badge({ tone = 'neutral', dot, children, className }: { tone?: Tone; dot?: boolean; children: ReactNode; className?: string }) {
   return (
-    <span className={cx('inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold leading-4 ring-1 ring-inset', TONE[tone], className)}>
-      {dot && <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />}
+    <span className={cx('inline-flex items-center gap-1.5 whitespace-nowrap rounded-rl-tag border px-1.5 py-px text-xs font-medium leading-5 tabular-nums', TONE[tone], className)}>
+      {dot && <span className="h-1.5 w-1.5 rounded-rl-dot bg-current" aria-hidden="true" />}
       {children}
     </span>
   )
@@ -84,17 +94,18 @@ export const CoverageBadge = ({ level }: { level: string }) => <Badge tone={COVE
 export const StatusBadge = ({ status }: { status: string }) => (
   <Badge tone={STATUS_TONE[status] ?? 'neutral'} className={status === 'rejected' ? 'line-through decoration-1' : ''}>{cap(status)}</Badge>
 )
-export const AiBadge = () => <Badge tone="warn"><Icon name="spark" className="h-3 w-3" />AI-generated, pending review</Badge>
+/** Shown on every AI-written item until an officer approves or edits it. */
+export const AiBadge = () => <Badge tone="warn"><Icon name="spark" className="h-3 w-3" />AI-proposed · Pending review</Badge>
 
 /* ---------- Buttons ---------- */
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'success' | 'danger-outline'
 const VARIANT: Record<Variant, string> = {
-  primary: 'bg-brand text-on-brand shadow-sm shadow-brand/25 hover:bg-brand-hover hover:shadow-md hover:shadow-brand/30',
-  secondary: 'bg-surface text-ink ring-1 ring-inset ring-line-strong hover:bg-raised hover:ring-faint',
-  ghost: 'text-muted hover:bg-neutral-soft hover:text-ink',
-  danger: 'bg-danger-fill text-white shadow-sm hover:bg-danger-hover',
-  'danger-outline': 'bg-surface text-danger ring-1 ring-inset ring-danger/40 hover:bg-danger-soft',
-  success: 'bg-ok-fill text-white shadow-sm hover:bg-ok-hover',
+  primary: 'bg-rl-accent text-rl-on-accent hover:bg-rl-accent-hover',
+  secondary: 'border border-rl-divider bg-rl-surface text-rl-ink hover:bg-rl-neutral-wash',
+  ghost: 'text-rl-muted hover:bg-rl-neutral-wash hover:text-rl-ink',
+  danger: 'bg-rl-gap text-rl-surface hover:opacity-90',
+  'danger-outline': 'border border-rl-gap/40 bg-rl-surface text-rl-gap hover:bg-rl-gap-wash',
+  success: 'bg-rl-covered text-rl-surface hover:opacity-90',
 }
 
 type Size = 'sm' | 'md' | 'lg'
@@ -102,9 +113,8 @@ const SIZE: Record<Size, string> = { sm: 'h-8 px-2.5 text-xs', md: 'h-9 px-3.5 t
 
 /* Button styling as a class string, so a link that acts as a button (a download, say) looks identical. */
 export const buttonCls = (variant: Variant = 'secondary', size: Size = 'md') => cx(
-  'inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-semibold',
-  'transition-[background-color,box-shadow,transform,opacity] duration-150 hover:-translate-y-px active:translate-y-0 active:scale-[0.98]',
-  'disabled:opacity-50 disabled:shadow-none disabled:hover:translate-y-0 disabled:active:scale-100', SIZE[size], VARIANT[variant])
+  'inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-rl-panel font-semibold',
+  'transition-colors duration-150 disabled:opacity-50', SIZE[size], VARIANT[variant])
 
 export function Button({ variant = 'secondary', size = 'md', icon, loading, className, children, disabled, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: Variant; size?: Size; icon?: string; loading?: boolean
@@ -119,23 +129,131 @@ export function Button({ variant = 'secondary', size = 'md', icon, loading, clas
 }
 
 export const Kbd = ({ children }: { children: ReactNode }) => (
-  // Darkens rather than lightens the button colour beneath, so white keeps >= 4.5:1 on brand and success buttons.
-  <kbd className="rounded border border-white/25 bg-black/20 px-1 font-mono text-[10px] font-semibold leading-4">{children}</kbd>
+  // Sits on a filled button: darkens the fill beneath instead of lightening it, so the label keeps its contrast.
+  <kbd className="data rounded-rl-tag border border-white/25 bg-black/20 px-1 text-[10px] font-semibold leading-4">{children}</kbd>
 )
 export const KbdLight = ({ children }: { children: ReactNode }) => (
-  <kbd className="rounded border border-line-strong bg-paper px-1 font-mono text-[10px] font-semibold leading-4 text-muted">{children}</kbd>
+  <kbd className="data rounded-rl-tag border border-rl-divider bg-rl-canvas px-1 text-[10px] font-semibold leading-4 text-rl-muted">{children}</kbd>
 )
 
 /* ---------- Form controls ---------- */
-export const controlCls = 'h-9 min-w-0 max-w-full rounded-lg border border-line-strong bg-surface px-2.5 text-sm text-ink shadow-sm transition-[border-color,box-shadow] duration-150 placeholder:text-faint hover:border-faint focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25'
+export const controlCls = 'h-9 min-w-0 max-w-full rounded-rl-panel border border-rl-divider bg-rl-surface px-2.5 text-sm text-rl-ink transition-colors duration-150 placeholder:text-rl-muted hover:border-rl-muted focus:border-rl-accent focus:outline-none focus:ring-1 focus:ring-rl-accent'
 
 export function Field({ label, htmlFor, children, hint }: { label: string; htmlFor: string; children: ReactNode; hint?: string }) {
   return (
     <div className="grid min-w-0 gap-1">
-      <label htmlFor={htmlFor} className="text-xs font-medium text-muted">{label}</label>
+      <label htmlFor={htmlFor} className="text-xs font-medium text-rl-muted">{label}</label>
       {children}
-      {hint && <p className="text-xs text-faint">{hint}</p>}
+      {hint && <p className="text-xs text-rl-muted">{hint}</p>}
     </div>
+  )
+}
+
+/* ---------- Select: a themed dropdown. A native <select> popup is drawn by the OS and cannot follow the theme. ---------- */
+export type SelectOption = { value: string; label: string }
+
+/** Focus stays on the trigger (combobox pattern): arrows move the highlight, Enter or Space picks, Esc closes, letters jump. */
+export function Select({ value, onChange, options, id, ariaLabel, className, disabled, size = 'md', align = 'left', bare }: {
+  value: string; onChange: (value: string) => void; options: SelectOption[]; id?: string; ariaLabel?: string
+  className?: string; disabled?: boolean; size?: 'sm' | 'md'; align?: 'left' | 'right'; bare?: boolean
+}) {
+  const listId = useId()
+  const btn = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  const typed = useRef({ text: '', at: 0 })
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(0)
+  const [pos, setPos] = useState<{ left?: number; right?: number; minW: number; top?: number; bottom?: number; maxH: number } | null>(null)
+  const sel = options.findIndex((o) => o.value === value)
+  const small = size === 'sm'
+
+  const place = () => {
+    const r = btn.current?.getBoundingClientRect()
+    if (!r) return
+    const below = window.innerHeight - r.bottom - 8
+    const above = r.top - 8
+    const up = below < 200 && above > below
+    // Wide enough for the trigger, then sized to the longest option; anchored to the edge the trigger is aligned to.
+    setPos({ minW: Math.max(r.width, 176), maxH: Math.min(288, up ? above : below),
+      ...(align === 'right' ? { right: Math.max(8, window.innerWidth - r.right) } : { left: Math.max(8, r.left) }),
+      ...(up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }) })
+  }
+
+  const show = () => { if (disabled) return; setActive(Math.max(sel, 0)); place(); setOpen(true) }
+  const close = () => setOpen(false)
+  const pick = (i: number) => { const o = options[i]; if (o) onChange(o.value); close() }
+
+  useLayoutEffect(() => { if (open) list.current?.children[active]?.scrollIntoView({ block: 'nearest' }) }, [open, active])
+
+  useEffect(() => {
+    if (!open) return
+    const down = (e: PointerEvent) => {
+      const t = e.target as Node
+      if (!btn.current?.contains(t) && !list.current?.contains(t)) close()
+    }
+    const scroll = (e: Event) => { if (!list.current?.contains(e.target as Node)) close() }
+    window.addEventListener('pointerdown', down)
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', scroll, true)
+    return () => {
+      window.removeEventListener('pointerdown', down)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', scroll, true)
+    }
+  }, [open])
+
+  const onKey = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const last = options.length - 1
+    if (e.key === 'Tab') { close(); return }
+    if (e.key === 'Escape') { if (open) { e.preventDefault(); e.stopPropagation(); close() } return }
+    if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' '].includes(e.key)) {
+      e.preventDefault()
+      if (!open) { show(); return }
+      if (e.key === 'ArrowDown') setActive((a) => Math.min(last, a + 1))
+      else if (e.key === 'ArrowUp') setActive((a) => Math.max(0, a - 1))
+      else if (e.key === 'Home') setActive(0)
+      else if (e.key === 'End') setActive(last)
+      else pick(active)
+      return
+    }
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const now = Date.now()
+      typed.current = { text: (now - typed.current.at < 600 ? typed.current.text : '') + e.key.toLowerCase(), at: now }
+      const from = open ? active : Math.max(sel, 0)
+      const order = [...options.keys()].map((i) => (i + from + (typed.current.text.length > 1 ? 0 : 1)) % options.length)
+      const hit = order.find((i) => options[i].label.toLowerCase().startsWith(typed.current.text))
+      if (hit !== undefined) { if (open) setActive(hit); else onChange(options[hit].value) }
+    }
+  }
+
+  return (
+    <>
+      <button ref={btn} id={id} type="button" role="combobox" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
+        aria-label={ariaLabel} aria-activedescendant={open ? `${listId}-${active}` : undefined} disabled={disabled}
+        data-no-shortcuts onClick={() => (open ? close() : show())} onKeyDown={onKey}
+        className={cx('flex cursor-pointer items-center justify-between gap-2 text-left disabled:cursor-not-allowed disabled:opacity-50',
+          bare
+            ? 'h-7 rounded-rl-tag px-1.5 text-xs text-rl-muted transition-colors hover:text-rl-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-rl-accent'
+            : cx(controlCls, small && 'h-8 text-xs', open && 'border-rl-accent ring-1 ring-rl-accent'),
+          className)}>
+        <span className="min-w-0 flex-1 truncate">{options[sel]?.label ?? ''}</span>
+        <Icon name="chevdown" className={cx('h-4 w-4 text-rl-muted transition-transform duration-150', open && 'rotate-180')} />
+      </button>
+      {open && pos && createPortal(
+        <ul ref={list} id={listId} role="listbox" aria-label={ariaLabel}
+          style={{ position: 'fixed', left: pos.left, right: pos.right, minWidth: pos.minW, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxH }}
+          className="fade-in z-[80] w-max max-w-[min(26rem,calc(100vw-1rem))] overflow-y-auto rounded-rl-panel border border-rl-divider bg-rl-surface p-1 shadow-rl-overlay">
+          {options.map((o, i) => (
+            <li key={o.value} id={`${listId}-${i}`} role="option" aria-selected={i === sel}
+              onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => setActive(i)} onClick={() => pick(i)}
+              className={cx('flex cursor-pointer items-center justify-between gap-3 rounded-rl-tag px-2 text-rl-ink', small ? 'h-8 text-xs' : 'h-9 text-sm',
+                i === active && 'bg-rl-neutral-wash', i === sel && 'font-medium')}>
+              <span className="min-w-0 truncate">{o.label}</span>
+              {i === sel && <Icon name="check" className="h-4 w-4 text-rl-accent" />}
+            </li>
+          ))}
+        </ul>, document.body)}
+    </>
   )
 }
 
@@ -145,28 +263,28 @@ export function Panel({ className, children, as: Tag = 'section', ...rest }: {
 } & React.HTMLAttributes<HTMLElement>) {
   // section/article are plain HTMLElements; typing the tag as one of them lets an HTMLElement ref through for all three.
   const El = Tag as 'section'
-  return <El className={cx('fade-in rounded-2xl border border-line bg-surface shadow-card', className)} {...rest}>{children}</El>
+  return <El className={cx('rounded-rl-panel border border-rl-hairline bg-rl-surface', className)} {...rest}>{children}</El>
 }
 
 export function PanelHeader({ title, aside, className }: { title: ReactNode; aside?: ReactNode; className?: string }) {
   return (
-    <div className={cx('flex items-center justify-between gap-3 border-b border-line px-4 py-3', className)}>
-      <h2 className="text-sm font-semibold text-ink">{title}</h2>
-      {aside && <div className="flex items-center gap-2 text-xs text-muted">{aside}</div>}
+    <div className={cx('flex items-center justify-between gap-3 border-b border-rl-hairline px-4 py-3', className)}>
+      <h2 className="text-sm font-semibold text-rl-ink">{title}</h2>
+      {aside && <div className="flex items-center gap-2 text-xs text-rl-muted">{aside}</div>}
     </div>
   )
 }
 
 export function SectionLabel({ children, id }: { children: ReactNode; id?: string }) {
-  return <h3 id={id} className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-faint">{children}</h3>
+  return <h3 id={id} className="mb-2 text-xs font-medium text-rl-muted">{children}</h3>
 }
 
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   return (
-    <header className="fade-in mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+    <header className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
       <div className="min-w-0">
-        <h1 className="font-serif text-[30px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
-        {description && <p className="mt-1 max-w-2xl text-sm text-muted">{description}</p>}
+        <h1 className="text-2xl font-semibold leading-tight tracking-tight text-rl-ink">{title}</h1>
+        {description && <p className="mt-1 max-w-2xl text-sm text-rl-muted">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
@@ -183,92 +301,73 @@ export function CountUp({ value }: { value: ReactNode }) {
   useEffect(() => {
     if (target === null || reduce) { if (target !== null) setShown(target); return }
     if (!inView) { setShown(0); return }
-    const c = animate(0, target, { duration: 0.9, ease: [0.22, 1, 0.36, 1], onUpdate: (v) => setShown(Math.round(v)) })
+    const c = animate(0, target, { duration: 0.6, ease: [0.22, 1, 0.36, 1], onUpdate: (v) => setShown(Math.round(v)) })
     return () => c.stop()
   }, [inView, target, reduce])
   return <span ref={ref}>{target === null ? value : shown}</span>
 }
 
-/** Fades and lifts its children in when they enter the viewport; `delay` staggers siblings. */
-export function Reveal({ children, delay = 0, className, as = 'div' }: { children: ReactNode; delay?: number; className?: string; as?: 'div' | 'li' | 'section' }) {
-  const M = motion[as]
-  return (
-    <M className={className} initial={{ opacity: 0, y: 14 }} whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: '0px 0px -8% 0px' }} transition={{ duration: 0.5, delay, ease: [0.22, 1, 0.36, 1] }}>
-      {children}
-    </M>
-  )
-}
-
 export function Stat({ label, value, tone, to, hint }: { label: string; value: ReactNode; tone?: 'danger' | 'brand' | 'warn' | 'ok'; to?: string; hint?: string }) {
-  const color = tone === 'danger' ? 'text-danger' : tone === 'brand' ? 'text-brand' : tone === 'warn' ? 'text-warn' : tone === 'ok' ? 'text-ok' : 'text-ink'
-  const bar = tone === 'danger' ? 'bg-danger' : tone === 'brand' ? 'bg-brand' : tone === 'warn' ? 'bg-accent' : tone === 'ok' ? 'bg-ok' : 'bg-line-strong'
+  // Colour only where it carries meaning: a gap or a risk. The accent stays reserved for actions, so "brand" reads as ink.
+  const color = tone === 'danger' ? 'text-rl-gap' : tone === 'warn' ? 'text-rl-partial' : tone === 'ok' ? 'text-rl-covered' : 'text-rl-ink'
   const body = (
     <>
-      <span className={cx('absolute inset-x-4 top-0 h-0.5 rounded-b-full', bar)} aria-hidden="true" />
-      <div className="text-xs font-semibold text-muted">{label}</div>
-      <div className={cx('mt-2 font-serif text-[34px] font-semibold leading-none tabular-nums tracking-tight', color)}><CountUp value={value} /></div>
-      {hint && <div className="mt-2 text-xs text-faint">{hint}</div>}
+      <div className="text-xs font-medium text-rl-muted">{label}</div>
+      <div className={cx('data mt-2 text-3xl font-semibold leading-none', color)}><CountUp value={value} /></div>
+      {hint && <div className="mt-2 text-xs text-rl-muted">{hint}</div>}
     </>
   )
-  const cls = 'relative block overflow-hidden rounded-2xl border border-line bg-surface p-4 shadow-card'
+  const cls = 'block rounded-rl-panel border border-rl-hairline bg-rl-surface p-4'
   return to
-    ? <Link to={to} className={cx(cls, 'transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-line-strong hover:shadow-lift')}>{body}</Link>
+    ? <Link to={to} className={cx(cls, 'transition-colors duration-150 hover:border-rl-divider')}>{body}</Link>
     : <div className={cls}>{body}</div>
 }
 
 /* ---------- Brand + theme ---------- */
-export function Logo({ onDark, className }: { onDark?: boolean; className?: string }) {
+export function Logo({ className }: { className?: string }) {
   return (
     <span className={cx('inline-flex items-center gap-2.5', className)}>
-      <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-brand to-navy-2 text-white shadow-md shadow-brand/30 ring-1 ring-white/10">
-        <Icon name="shield" className="h-5 w-5" />
+      <span className="grid h-8 w-8 place-items-center rounded-rl-panel bg-rl-ink text-rl-surface">
+        <Icon name="shield" className="h-[18px] w-[18px]" />
       </span>
-      <span className={cx('font-serif text-[19px] font-semibold leading-none tracking-tight', onDark ? 'text-on-navy' : 'text-ink')}>RegLens</span>
+      <span className="text-[17px] font-semibold leading-none tracking-tight text-rl-ink">RegLens</span>
     </span>
   )
 }
 
-export function ThemeToggle({ onDark, className }: { onDark?: boolean; className?: string }) {
+export function ThemeToggle({ className }: { className?: string }) {
   const [theme, setTheme] = useTheme()
   const dark = theme === 'dark'
   return (
     <button type="button" onClick={() => setTheme(dark ? 'light' : 'dark')} aria-pressed={dark}
       aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} title={dark ? 'Light mode' : 'Dark mode'}
-      className={cx('relative grid h-9 w-9 place-items-center overflow-hidden rounded-lg ring-1 ring-inset transition-colors duration-150',
-        onDark ? 'text-on-navy ring-white/15 hover:bg-white/10' : 'text-muted ring-line-strong hover:bg-neutral-soft hover:text-ink', className)}>
-      <motion.span key={theme} initial={{ rotate: -70, opacity: 0, scale: 0.6 }} animate={{ rotate: 0, opacity: 1, scale: 1 }}
-        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="grid place-items-center">
-        <Icon name={dark ? 'sun' : 'moon'} className="h-[18px] w-[18px]" />
-      </motion.span>
+      className={cx('grid h-9 w-9 place-items-center rounded-full border-none border-rl-divider text-rl-muted transition-colors duration-150 hover:bg-rl-neutral-wash hover:text-rl-ink', className)}>
+      <Icon name={dark ? 'sun' : 'moon'} className="h-[18px] w-[18px]" />
     </button>
   )
 }
 
-/** Split layout for sign-in and sign-up: form on the left, navy brand panel on the right. */
+/** Split layout for sign-in and sign-up: the form on the left, what the product guarantees on the right, one hairline between. */
 export function AuthShell({ children, points }: { children: ReactNode; points: { icon: string; text: string }[] }) {
   return (
-    <div className="grid min-h-dvh bg-paper text-ink lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
-      <main id="main" className="flex flex-col px-6 py-6 sm:px-10">
+    <div className="grid min-h-dvh bg-rl-canvas text-rl-ink lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <main id="main" className="flex flex-col bg-rl-surface px-6 py-6 sm:px-10">
         <div className="flex items-center justify-between">
           <Link to="/" className="py-1" aria-label="RegLens home"><Logo /></Link>
           <ThemeToggle />
         </div>
-        <div className="fade-in mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-10">{children}</div>
-        <p className="text-xs text-faint">AI output in RegLens is labelled until an officer approves it.</p>
+        <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-10">{children}</div>
+        <p className="text-xs text-rl-muted">AI output in RegLens is labelled until an officer approves it.</p>
       </main>
-      <aside aria-hidden="true" className="navy-field relative hidden overflow-hidden text-white lg:block">
-        <div className="ruled absolute inset-0" />
-        <div className="relative flex h-full flex-col justify-center gap-10 p-14 xl:p-20">
-          <motion.p initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-            className="font-serif text-4xl font-semibold leading-tight xl:text-5xl">AI proposes.<br /><em className="text-accent">Human decides.</em></motion.p>
-          <ul className="grid max-w-md gap-4 text-sm text-on-navy/85">
-            {points.map((p, i) => (
-              <motion.li key={p.text} initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.5, delay: 0.3 + i * 0.1, ease: [0.22, 1, 0.36, 1] }} className="flex items-start gap-3">
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white/8 text-accent ring-1 ring-white/10"><Icon name={p.icon} className="h-[18px] w-[18px]" /></span>
-                <span className="pt-1.5">{p.text}</span>
-              </motion.li>
+      <aside aria-hidden="true" className="hidden border-l border-rl-hairline bg-rl-canvas lg:block">
+        <div className="flex h-full flex-col justify-center gap-8 p-14 xl:p-20">
+          <p className="max-w-md text-3xl font-semibold leading-tight tracking-tight">AI proposes. An officer decides.</p>
+          <ul className="grid max-w-md gap-4 text-sm text-rl-muted">
+            {points.map((p) => (
+              <li key={p.text} className="flex items-start gap-3">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-rl-panel border border-rl-hairline bg-rl-surface text-rl-ink"><Icon name={p.icon} className="h-4 w-4" /></span>
+                <span className="pt-1">{p.text}</span>
+              </li>
             ))}
           </ul>
         </div>
@@ -279,21 +378,21 @@ export function AuthShell({ children, points }: { children: ReactNode; points: {
 
 /* ---------- Feedback: callouts, empty states, skeletons, toasts ---------- */
 const CALLOUT: Record<string, { cls: string; icon: string }> = {
-  info: { cls: 'border-info/25 bg-info-soft text-info', icon: 'info' },
-  warn: { cls: 'border-warn/30 bg-warn-soft text-warn', icon: 'alert' },
-  danger: { cls: 'border-danger/30 bg-danger-soft text-danger', icon: 'alert' },
-  ok: { cls: 'border-ok/30 bg-ok-soft text-ok', icon: 'check' },
-  neutral: { cls: 'border-line-strong bg-neutral-soft text-muted', icon: 'lock' },
+  info: { cls: 'border-rl-divider bg-rl-neutral-wash text-rl-ink', icon: 'info' },
+  warn: { cls: 'border-rl-partial/30 bg-rl-partial-wash text-rl-partial', icon: 'alert' },
+  danger: { cls: 'border-rl-gap/30 bg-rl-gap-wash text-rl-gap', icon: 'alert' },
+  ok: { cls: 'border-rl-covered/30 bg-rl-covered-wash text-rl-covered', icon: 'check' },
+  neutral: { cls: 'border-rl-divider bg-rl-neutral-wash text-rl-muted', icon: 'lock' },
 }
 
 export function Callout({ tone = 'info', title, children, action, role }: { tone?: keyof typeof CALLOUT; title?: string; children?: ReactNode; action?: ReactNode; role?: 'alert' | 'status' }) {
   const c = CALLOUT[tone]
   return (
-    <div role={role ?? (tone === 'danger' ? 'alert' : undefined)} className={cx('flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm', c.cls)}>
+    <div role={role ?? (tone === 'danger' ? 'alert' : undefined)} className={cx('flex items-start gap-2.5 rounded-rl-panel border px-3.5 py-3 text-sm', c.cls)}>
       <Icon name={c.icon} className="mt-0.5 h-4 w-4" />
       <div className="min-w-0 flex-1">
         {title && <div className="font-semibold">{title}</div>}
-        {children && <div className={cx(title && 'mt-0.5', 'text-ink/85')}>{children}</div>}
+        {children && <div className={cx(title && 'mt-0.5', 'text-rl-ink/85')}>{children}</div>}
       </div>
       {action}
     </div>
@@ -303,15 +402,15 @@ export function Callout({ tone = 'info', title, children, action, role }: { tone
 export function EmptyState({ icon = 'inbox', title, children, action }: { icon?: string; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center px-6 py-10 text-center">
-      <span className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-brand-soft text-brand ring-1 ring-brand/15"><Icon name={icon} className="h-5 w-5" /></span>
-      <h3 className="text-sm font-semibold text-ink">{title}</h3>
-      {children && <p className="mt-1 max-w-sm text-sm text-muted">{children}</p>}
+      <span className="mb-3 grid h-10 w-10 place-items-center rounded-rl-panel border border-rl-hairline bg-rl-neutral-wash text-rl-muted"><Icon name={icon} className="h-5 w-5" /></span>
+      <h3 className="text-sm font-semibold text-rl-ink">{title}</h3>
+      {children && <p className="mt-1 max-w-sm text-sm text-rl-muted">{children}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   )
 }
 
-export const Skeleton = ({ className }: { className?: string }) => <div className={cx('skeleton rounded-md', className)} aria-hidden="true" />
+export const Skeleton = ({ className }: { className?: string }) => <div className={cx('animate-pulse rounded-rl-panel bg-rl-neutral-wash', className)} aria-hidden="true" />
 
 type ToastItem = { id: number; text: string; tone: 'ok' | 'danger' | 'info' }
 let toasts: ToastItem[] = []
@@ -333,9 +432,9 @@ export function Toaster() {
     return () => { subscribers.delete(f) }
   }, [])
   const item = (t: ToastItem) => (
-    <div key={t.id} className="toast-in pointer-events-auto flex max-w-lg items-start gap-2.5 rounded-xl bg-toast px-4 py-3 text-sm text-white shadow-pop ring-1 ring-white/10">
+    <div key={t.id} className="pointer-events-auto flex max-w-lg items-start gap-2.5 rounded-rl-panel border border-rl-divider bg-rl-surface px-4 py-3 text-sm text-rl-ink shadow-rl-overlay">
       <Icon name={t.tone === 'danger' ? 'alert' : t.tone === 'ok' ? 'check' : 'info'}
-        className={cx('mt-0.5 h-4 w-4', t.tone === 'danger' ? 'text-on-ink-danger' : t.tone === 'ok' ? 'text-on-ink-ok' : 'text-on-ink-info')} />
+        className={cx('mt-0.5 h-4 w-4', t.tone === 'danger' ? 'text-rl-gap' : t.tone === 'ok' ? 'text-rl-covered' : 'text-rl-muted')} />
       <span>{t.text}</span>
     </div>
   )
@@ -350,21 +449,22 @@ export function Toaster() {
 }
 
 /* ---------- Domain widgets ---------- */
+/** Confidence below 0.6 is always flagged; the same threshold the review queue uses. */
 export const confidenceTone = (c: number): { tone: Tone; label: string; bar: string } =>
-  c < 0.6 ? { tone: 'danger', label: 'Needs careful review', bar: 'bg-sev-high' }
-    : c < 0.8 ? { tone: 'warn', label: 'Moderate', bar: 'bg-accent' }
-      : { tone: 'ok', label: 'High', bar: 'bg-ok-fill' }
+  c < 0.6 ? { tone: 'danger', label: 'Needs careful review', bar: 'bg-rl-sev-high' }
+    : c < 0.8 ? { tone: 'warn', label: 'Moderate', bar: 'bg-rl-partial' }
+      : { tone: 'ok', label: 'High', bar: 'bg-rl-covered' }
 
 export function ConfidenceMeter({ value, label, weight, compact }: { value: number; label?: string; weight?: string; compact?: boolean }) {
   const t = confidenceTone(value)
   return (
     <div className="flex items-center gap-2.5" role="meter" aria-valuemin={0} aria-valuemax={1} aria-valuenow={value} aria-label={label ?? 'Confidence'}>
-      {label && <span className={cx('shrink-0 text-xs text-muted', compact ? 'w-32' : 'w-40')}>{label}{weight && <span className="text-faint"> · {weight}</span>}</span>}
-      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-neutral-soft">
-        <motion.div className={cx('h-full rounded-full', t.bar)} initial={{ width: 0 }}
-          animate={{ width: `${Math.max(3, Math.round(value * 100))}%` }} transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }} />
+      {label && <span className={cx('shrink-0 text-xs text-rl-muted', compact ? 'w-32' : 'w-40')}>{label}{weight && <span className="data"> · {weight}</span>}</span>}
+      <div className="h-1.5 flex-1 overflow-hidden rounded-rl-tag bg-rl-neutral-wash">
+        <motion.div className={cx('h-full rounded-rl-tag', t.bar)} initial={{ width: 0 }}
+          animate={{ width: `${Math.max(3, Math.round(value * 100))}%` }} transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }} />
       </div>
-      <span className="w-9 text-right text-xs font-medium tabular-nums text-ink">{value.toFixed(2)}</span>
+      <span className="data w-9 text-right text-xs font-medium text-rl-ink">{value.toFixed(2)}</span>
     </div>
   )
 }

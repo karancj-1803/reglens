@@ -122,3 +122,27 @@ class RegisterBody(BaseModel):
 class LoginBody(BaseModel):
     email: str = Field(max_length=200)
     password: str = Field(max_length=200)
+
+
+# ---- Policy chatbot (FR12) ----
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=4000)
+
+
+class PolicyChatBody(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=40)
+    policy: str | None = Field(default=None, max_length=200)  # restrict retrieval to one policy title
+
+
+class PolicyAnswer(BaseModel):
+    """LLM output contract: an answer built only from the numbered passages, or supported=false."""
+    supported: bool
+    answer: str = ""
+    cited_ids: list[int] = []
+
+
+# ---- DPDP scanner (FR13) ----
+class DpdpScanBody(BaseModel):
+    tables: list[str] | None = Field(default=None, max_length=50)  # limit the scan to these tables

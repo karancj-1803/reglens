@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, getRole } from '../api'
-import { Badge, Button, Callout, EmptyState, Field, Icon, PageHeader, Panel, PanelHeader, Stat, StatusBadge, controlCls, toast, useTitle } from '../ui'
+import { Badge, Button, Callout, EmptyState, Field, Icon, PageHeader, Panel, PanelHeader, Select, Stat, StatusBadge, toast, useTitle } from '../ui'
 
 type Seg = { op: 'equal' | 'insert' | 'delete'; text: string }
 type Changed = {
@@ -28,12 +28,12 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 
 function DiffText({ segs }: { segs: Seg[] }) {
   return (
-    <p className="font-serif text-[15px] leading-relaxed">
+    <p className="text-[15px] leading-relaxed">
       {segs.map((s, i) => (
         <span key={i}>
           {s.op === 'equal' && s.text}
-          {s.op === 'delete' && <del className="rounded bg-danger-soft px-0.5 text-danger decoration-danger/60"><span className="sr-only">removed: </span>{s.text}</del>}
-          {s.op === 'insert' && <ins className="rounded bg-ok-soft px-0.5 text-ok no-underline"><span className="sr-only">added: </span>{s.text}</ins>}
+          {s.op === 'delete' && <del className="rounded-rl-tag bg-rl-gap-wash px-0.5 text-rl-gap decoration-rl-gap/60"><span className="sr-only">removed: </span>{s.text}</del>}
+          {s.op === 'insert' && <ins className="rounded-rl-tag bg-rl-covered-wash px-0.5 text-rl-covered no-underline"><span className="sr-only">added: </span>{s.text}</ins>}
           {' '}
         </span>
       ))}
@@ -99,25 +99,21 @@ export default function Amendments() {
 
       <Panel className="mb-5">
         {circs === null ? (
-          <div className="p-4 text-sm text-muted">Loading circulars…</div>
+          <div className="p-4 text-sm text-rl-muted">Loading circulars…</div>
         ) : circs.length < 2 ? (
-          <EmptyState icon="diff" title="Two versions are needed" action={<Link to="/circulars" className="text-sm font-medium text-brand hover:underline">Go to Circulars</Link>}>
+          <EmptyState icon="diff" title="Two versions are needed" action={<Link to="/circulars" className="text-sm font-medium text-rl-accent hover:underline">Go to Circulars</Link>}>
             Load a second version of a circular and extract its obligations, then compare it with the first.
           </EmptyState>
         ) : (
           <div className="grid grid-cols-[minmax(0,1fr)] gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
             <Field label="Earlier version" htmlFor={`${uid}-old`}>
-              <select id={`${uid}-old`} className={controlCls} value={oldId} onChange={(e) => setOldId(e.target.value)}>
-                {circs.map((c) => <option key={c.id} value={c.id}>{c.regulator}: {c.title.slice(0, 60)}</option>)}
-              </select>
+              <Select id={`${uid}-old`} value={oldId} onChange={setOldId} options={circs.map((c) => ({ value: String(c.id), label: `${c.regulator}: ${c.title.slice(0, 60)}` }))} />
             </Field>
             <Field label="Amended version" htmlFor={`${uid}-new`}>
-              <select id={`${uid}-new`} className={controlCls} value={newId} onChange={(e) => setNewId(e.target.value)}>
-                {circs.map((c) => <option key={c.id} value={c.id}>{c.regulator}: {c.title.slice(0, 60)}</option>)}
-              </select>
+              <Select id={`${uid}-new`} value={newId} onChange={setNewId} options={circs.map((c) => ({ value: String(c.id), label: `${c.regulator}: ${c.title.slice(0, 60)}` }))} />
             </Field>
             <Button variant="primary" icon="diff" loading={busy === 'compare'} disabled={!oldId || oldId === newId} onClick={() => void compare()}>Compare</Button>
-            <p className="text-xs text-faint sm:col-span-2 lg:col-span-3">Pick two versions of the same circular. Unrelated documents show almost everything as new or withdrawn.</p>
+            <p className="text-xs text-rl-muted sm:col-span-2 lg:col-span-3">Pick two versions of the same circular. Unrelated documents show almost everything as new or withdrawn.</p>
           </div>
         )}
         {err && <div className="px-4 pb-4"><Callout tone="danger" title="Could not compare">{err}</Callout></div>}
@@ -136,27 +132,27 @@ export default function Amendments() {
             <PanelHeader title="What this means for approved work" />
             <div className="space-y-3 p-4 text-sm">
               <ul className="space-y-1.5">
-                <li className="flex gap-2"><Icon name="alert" className="mt-0.5 h-4 w-4 text-warn" />
+                <li className="flex gap-2"><Icon name="alert" className="mt-0.5 h-4 w-4 text-rl-partial" />
                   <span><b className="tabular-nums">{i.decisions_affected}</b> approved or edited {plural(i.decisions_affected, 'decision rests', 'decisions rest')} on clauses that changed or were withdrawn.</span></li>
-                <li className="flex gap-2"><Icon name="alert" className="mt-0.5 h-4 w-4 text-warn" />
+                <li className="flex gap-2"><Icon name="alert" className="mt-0.5 h-4 w-4 text-rl-partial" />
                   <span><b className="tabular-nums">{i.actions_to_rereview}</b> of their {plural(i.actions_to_rereview, 'task', 'tasks')} will be flagged <i>needs re-review</i>.</span></li>
-                <li className="flex gap-2"><Icon name="check" className="mt-0.5 h-4 w-4 text-ok" />
+                <li className="flex gap-2"><Icon name="check" className="mt-0.5 h-4 w-4 text-rl-covered" />
                   <span><b className="tabular-nums">{i.decisions_to_carry_forward}</b> {plural(i.decisions_to_carry_forward, 'decision', 'decisions')} on unchanged clauses can be carried forward, so the officer reviews only what is different.</span></li>
               </ul>
               {isOfficer ? (
-                <div className="flex flex-wrap items-center gap-4 border-t border-line pt-3">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
-                    <input type="checkbox" checked={carry} onChange={(e) => setCarry(e.target.checked)} className="h-4 w-4 rounded border-line-strong accent-brand" />
+                <div className="flex flex-wrap items-center gap-4 border-t border-rl-hairline pt-3">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-rl-muted">
+                    <input type="checkbox" checked={carry} onChange={(e) => setCarry(e.target.checked)} className="h-4 w-4 rounded-rl-tag border-rl-divider accent-rl-accent" />
                     Carry forward decisions on unchanged clauses (audited)
                   </label>
                   <Button variant="primary" loading={busy === 'apply'} disabled={!!nothingToDo} onClick={() => void apply()}>Apply to review queue</Button>
-                  {nothingToDo && <span className="text-xs text-muted">Nothing left to apply.</span>}
+                  {nothingToDo && <span className="text-xs text-rl-muted">Nothing left to apply.</span>}
                 </div>
               ) : <Callout tone="neutral" title="Read-only for this role">Only the Compliance Officer can apply an amendment.</Callout>}
               {applied && (
                 <Callout tone="ok" role="status" title="Applied">
                   {applied.actions_flagged} {plural(applied.actions_flagged, 'task', 'tasks')} flagged and {applied.carried_forward} {plural(applied.carried_forward, 'decision', 'decisions')} carried forward. Every change is in the audit log.{' '}
-                  <Link to="/review" className="font-medium text-brand underline underline-offset-2">Open the review queue</Link>
+                  <Link to="/review" className="font-medium text-rl-accent underline underline-offset-2">Open the review queue</Link>
                 </Callout>
               )}
             </div>
@@ -165,18 +161,18 @@ export default function Amendments() {
           {data.notes_error && <Callout tone="warn" title="AI notes unavailable">The AI is offline or rate-limited. The word-by-word comparison below is exact and does not depend on it.</Callout>}
 
           <section aria-labelledby={`${uid}-ch`}>
-            <h2 id={`${uid}-ch`} className="mb-3 font-serif text-lg font-semibold">Changed clauses <span className="font-sans text-sm font-normal text-muted tabular-nums">({data.changed.length})</span></h2>
+            <h2 id={`${uid}-ch`} className="mb-3 text-lg font-semibold">Changed clauses <span className="font-sans text-sm font-normal text-rl-muted tabular-nums">({data.changed.length})</span></h2>
             <div className="space-y-3">
               {data.changed.map((c) => (
                 <Panel key={c.new_id} as="article" className="p-4">
-                  <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted">
-                    <span className="font-semibold text-ink">{c.clause_id}</span>
+                  <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-rl-muted">
+                    <span className="font-semibold text-rl-ink">{c.clause_id}</span>
                     {c.note && <Badge tone={IMPACT_TONE[c.note.impact]} dot>{c.note.impact[0].toUpperCase() + c.note.impact.slice(1)}</Badge>}
                     <span>match <span className="tabular-nums">{c.score.toFixed(2)}</span></span>
                     <span className="inline-flex items-center gap-1">earlier decision <StatusBadge status={c.old_status} /></span>
                   </div>
-                  {c.note && <p className="mb-2 text-sm">{c.note.description} <span className="text-xs text-faint">(AI-generated)</span></p>}
-                  <div className="rounded-lg border border-line bg-paper/60 px-3 py-2.5"><DiffText segs={c.diff} /></div>
+                  {c.note && <p className="mb-2 text-sm">{c.note.description} <span className="text-xs text-rl-muted">(AI-generated)</span></p>}
+                  <div className="rounded-rl-panel border border-rl-hairline bg-rl-canvas/60 px-3 py-2.5"><DiffText segs={c.diff} /></div>
                 </Panel>
               ))}
               {!data.changed.length && <Panel><EmptyState icon="check" title="No clause changed wording" /></Panel>}
@@ -186,23 +182,23 @@ export default function Amendments() {
           <div className="grid gap-4 lg:grid-cols-2">
             <Panel>
               <PanelHeader title="New clauses" aside={<span className="tabular-nums">{data.new_clauses.length}</span>} />
-              <ul className="divide-y divide-line">
+              <ul className="divide-y divide-rl-hairline">
                 {data.new_clauses.map((n) => (
-                  <li key={n.id} className="px-4 py-2.5"><Link to={`/review?id=${n.id}`} className="text-sm font-medium hover:underline">{n.summary}</Link><div className="mt-0.5 text-xs text-faint">{n.clause_id}</div></li>
+                  <li key={n.id} className="px-4 py-2.5"><Link to={`/review?id=${n.id}`} className="text-sm font-medium hover:underline">{n.summary}</Link><div className="mt-0.5 text-xs text-rl-muted">{n.clause_id}</div></li>
                 ))}
-                {!data.new_clauses.length && <li className="px-4 py-4 text-sm text-muted">None.</li>}
+                {!data.new_clauses.length && <li className="px-4 py-4 text-sm text-rl-muted">None.</li>}
               </ul>
             </Panel>
             <Panel>
               <PanelHeader title="Withdrawn clauses" aside={<span className="tabular-nums">{data.withdrawn.length}</span>} />
-              <ul className="divide-y divide-line">
+              <ul className="divide-y divide-rl-hairline">
                 {data.withdrawn.map((w) => (
                   <li key={w.id} className="px-4 py-2.5">
                     <div className="text-sm font-medium">{w.summary}</div>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-faint"><span>{w.clause_id}</span><StatusBadge status={w.status} />{w.has_action && <Badge tone="warn">Has a drafted task</Badge>}</div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-rl-muted"><span>{w.clause_id}</span><StatusBadge status={w.status} />{w.has_action && <Badge tone="warn">Has a drafted task</Badge>}</div>
                   </li>
                 ))}
-                {!data.withdrawn.length && <li className="px-4 py-4 text-sm text-muted">None.</li>}
+                {!data.withdrawn.length && <li className="px-4 py-4 text-sm text-rl-muted">None.</li>}
               </ul>
             </Panel>
           </div>

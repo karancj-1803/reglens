@@ -3,8 +3,8 @@ import { useSearchParams } from 'react-router-dom'
 import { api, getRole, openFile, useAuthedImage } from '../api'
 import UploadFlow from '../UploadFlow'
 import {
-  AiBadge, Badge, Button, Callout, ConfidenceMeter, CoverageBadge, EmptyState, Icon, Kbd, KbdLight, Panel,
-  SectionLabel, SeverityBadge, Skeleton, StatusBadge, buttonCls, confidenceTone, controlCls, cx, toast, useTitle,
+  AiBadge, Badge, Button, Callout, ConfidenceMeter, CoverageBadge, EmptyState, Icon, KbdLight, Panel,
+  SectionLabel, Select, SeverityBadge, Skeleton, StatusBadge, buttonCls, confidenceTone, controlCls, cx, toast, useTitle,
 } from '../ui'
 
 type Mapping = {
@@ -46,7 +46,7 @@ const EDIT_FIELDS = [
   { key: 'deadline', label: 'Deadline', rows: 1, hint: 'An ISO date, a phrase such as "within 6 hours", or empty for none' },
 ] as const
 
-const SEVERITY_STRIPE = { high: 'border-l-danger', medium: 'border-l-accent', low: 'border-l-line-strong' } as const
+const SEVERITY_STRIPE = { high: 'border-l-rl-gap', medium: 'border-l-rl-partial', low: 'border-l-rl-divider' } as const
 const errText = (e: unknown) => String(e).replace(/^Error: /, '')
 
 function quoteEvidence(qm: number): { tone: 'ok' | 'info' | 'warn' | 'danger'; label: string } {
@@ -246,13 +246,12 @@ export default function Review() {
     else if (k === 'r') { e.preventDefault(); setMode('reject') } // else the "r" is typed into the reason box
   }
 
-  const setFilter = (k: keyof typeof filters) => (e: React.ChangeEvent<HTMLSelectElement>) => setFilters({ ...filters, [k]: e.target.value })
-  const sCls = cx(controlCls, 'h-8 text-xs')
+  const setFilter = (k: keyof typeof filters) => (v: string) => setFilters({ ...filters, [k]: v })
   const selQuote = sel ? quoteEvidence(sel.confidence_breakdown.quote_match) : null
   const conf = sel ? confidenceTone(sel.confidence) : null
 
   // A new account has no circulars: ask for one, run the pipeline, then show the findings.
-  if (!circsKnown) return <div className="space-y-4" aria-busy="true"><span className="sr-only">Loading</span><Skeleton className="h-8 w-64" /><Skeleton className="h-64 rounded-xl" /></div>
+  if (!circsKnown) return <div className="space-y-4" aria-busy="true"><span className="sr-only">Loading</span><Skeleton className="h-8 w-64" /><Skeleton className="h-64 rounded-rl-panel" /></div>
   if (noCircs) return <UploadFlow onDone={() => { setLoadState('loading'); void loadCircs(); void load() }} />
 
   return (
@@ -263,47 +262,29 @@ export default function Review() {
       'xl:h-[calc(100dvh-6.5rem)] xl:grid-cols-[minmax(260px,300px)_minmax(0,1fr)_minmax(0,1fr)] xl:grid-rows-[minmax(0,1fr)]')}>
       {/* ---------------- Queue ---------------- */}
       <Panel className="flex min-h-0 flex-col" aria-label="Review queue">
-        <div className="space-y-2.5 border-b border-line p-3">
+        <div className="space-y-3 border-b border-rl-hairline p-4">
           <div className="flex items-center justify-between">
-            <h1 className="font-serif text-lg font-semibold">Review queue</h1>
-            <Badge tone="brand"><span className="tabular-nums">{rows.length}</span> shown</Badge>
+            <h1 className="text-lg font-semibold">Review queue</h1>
+            <Badge tone="neutral"><span className="tabular-nums">{rows.length}</span> shown</Badge>
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <select aria-label="Status" className={sCls} value={filters.status} onChange={setFilter('status')}>
-              <option value="pending">Status: Pending</option><option value="approved">Status: Approved</option>
-              <option value="edited">Status: Edited</option><option value="rejected">Status: Rejected</option>
-              <option value="all">Status: All</option>
-            </select>
-            <select aria-label="Sort order" className={sCls} value={filters.sort} onChange={setFilter('sort')}>
-              <option value="confidence">Least confident</option>
-              <option value="priority">Top priority</option>
-            </select>
-            <select aria-label="Circular" className={sCls} value={filters.circular} onChange={setFilter('circular')}>
-              <option value="all">All circulars</option>
-              {circs.map((c) => <option key={c.id} value={c.id}>{c.regulator}: {c.title.slice(0, 22)}</option>)}
-            </select>
-            <select aria-label="Coverage" className={sCls} value={filters.coverage} onChange={setFilter('coverage')}>
-              <option value="all">Any coverage</option><option value="gap">Gap</option>
-              <option value="partial">Partial</option><option value="covered">Covered</option>
-            </select>
-            <select aria-label="Severity" className={cx(sCls, 'col-span-2')} value={filters.severity} onChange={setFilter('severity')}>
-              <option value="all">Any severity</option><option value="high">High</option>
-              <option value="medium">Medium</option><option value="low">Low</option>
-            </select>
+          <div className="grid grid-cols-2 gap-2">
+            <Select size="sm" ariaLabel="Status" className="col-span-2" value={filters.status} onChange={setFilter('status')} options={[
+              { value: 'pending', label: 'Status: Pending' }, { value: 'approved', label: 'Status: Approved' },
+              { value: 'edited', label: 'Status: Edited' }, { value: 'rejected', label: 'Status: Rejected' }, { value: 'all', label: 'Status: All' }]} />
+            <Select size="sm" ariaLabel="Sort order" value={filters.sort} onChange={setFilter('sort')} options={[
+              { value: 'confidence', label: 'Confidence' }, { value: 'priority', label: 'Priority' }]} />
+            <Select size="sm" ariaLabel="Circular" value={filters.circular} onChange={setFilter('circular')} options={[
+              { value: 'all', label: 'All circulars' }, ...circs.map((c) => ({ value: String(c.id), label: `${c.regulator}: ${c.title.slice(0, 22)}` }))]} />
+            <Select size="sm" ariaLabel="Coverage" value={filters.coverage} onChange={setFilter('coverage')} options={[
+              { value: 'all', label: 'Any coverage' }, { value: 'gap', label: 'Gap' }, { value: 'partial', label: 'Partial' }, { value: 'covered', label: 'Covered' }]} />
+            <Select size="sm" ariaLabel="Severity" className="col-span-2" value={filters.severity} onChange={setFilter('severity')} options={[
+              { value: 'all', label: 'Any severity' }, { value: 'high', label: 'High' }, { value: 'medium', label: 'Medium' }, { value: 'low', label: 'Low' }]} />
           </div>
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-faint max-lg:hidden">
-            <span className="w-full">With a finding focused:</span>
-            <span><KbdLight>↑</KbdLight> <KbdLight>↓</KbdLight> or <KbdLight>J</KbdLight> <KbdLight>K</KbdLight> move</span>
-            {/* The three decisions wrap as one group, so "reject" never ends up alone on a line. */}
-            <span className="inline-flex flex-wrap gap-x-2 whitespace-nowrap">
-              <span><KbdLight>A</KbdLight> approve</span><span><KbdLight>E</KbdLight> edit</span><span><KbdLight>R</KbdLight> reject</span>
-            </span>
-          </p>
         </div>
 
         <ul ref={listRef} className="min-h-0 flex-1 overflow-y-auto max-lg:h-72 max-lg:flex-none" aria-label="Findings">
           {loadState === 'loading' && Array.from({ length: 6 }, (_, i) => (
-            <li key={i} className="space-y-2 border-b border-line px-3 py-3"><Skeleton className="h-3 w-24" /><Skeleton className="h-4 w-full" /><Skeleton className="h-3 w-2/3" /></li>
+            <li key={i} className="space-y-2 border-b border-rl-hairline px-3 py-3"><Skeleton className="h-3 w-24" /><Skeleton className="h-4 w-full" /><Skeleton className="h-3 w-2/3" /></li>
           ))}
           {loadState === 'error' && (
             <li className="p-3"><Callout tone="danger" title="Could not load findings" action={<Button size="sm" onClick={() => { setLoadState('loading'); void load() }}>Retry</Button>}>{loadError}</Callout></li>
@@ -311,10 +292,10 @@ export default function Review() {
           {loadState === 'ready' && rows.map((r) => (
             <li key={r.id}>
               <button type="button" data-ob-id={r.id} onClick={(e) => pick(e, r.id)} aria-current={r.id === selectedId ? 'true' : undefined}
-                className={cx('block w-full border-b border-line border-l-[3px] px-3 py-2.5 text-left transition-colors duration-150',
-                  r.mapping ? SEVERITY_STRIPE[r.mapping.severity] : 'border-l-line-strong',
-                  r.id === selectedId ? 'bg-brand-soft' : 'hover:bg-paper')}>
-                <div className="mb-1.5 flex flex-wrap items-center gap-1">
+                className={cx('block w-full border-b border-rl-hairline border-l-[3px] px-4 py-3 text-left transition-colors duration-150',
+                  r.mapping ? SEVERITY_STRIPE[r.mapping.severity] : 'border-l-rl-divider',
+                  r.id === selectedId ? 'bg-rl-accent-wash' : 'hover:bg-rl-canvas')}>
+                <div className="mb-2 flex flex-wrap items-center gap-1.5">
                   {r.mapping && <CoverageBadge level={r.mapping.coverage} />}
                   {r.mapping && <SeverityBadge level={r.mapping.severity} />}
                   {r.status !== 'pending' && <StatusBadge status={r.status} />}
@@ -322,8 +303,8 @@ export default function Review() {
                   {r.needs_careful_review && <Badge tone="danger">Review carefully</Badge>}
                 </div>
                 <p className="line-clamp-2 text-[13px] font-medium leading-snug">{r.summary}</p>
-                <div className={cx('mt-1.5 flex items-center gap-2 text-xs', r.id === selectedId ? 'text-muted' : 'text-faint')}>
-                  <span className={cx('inline-flex items-center gap-1 font-medium tabular-nums', r.confidence < 0.6 ? 'text-danger' : 'text-muted')}>
+                <div className="mt-2 flex items-center gap-2 text-xs text-rl-muted">
+                  <span className={cx('inline-flex items-center gap-1 font-medium tabular-nums', r.confidence < 0.6 ? 'text-rl-gap' : 'text-rl-muted')}>
                     <span className={cx('h-1.5 w-1.5 rounded-full', confidenceTone(r.confidence).bar)} aria-hidden="true" />{r.confidence.toFixed(2)}
                   </span>
                   <span className="truncate">{r.circular?.regulator} · {r.clause_id} · p.{r.page}</span>
@@ -341,9 +322,17 @@ export default function Review() {
           )}
         </ul>
 
+        {/* Shortcut legend lives under the list, so the filters and the queue get the room. */}
+        <p className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-rl-hairline px-4 py-3 text-xs text-rl-muted max-lg:hidden">
+          <span className="inline-flex items-center gap-1.5"><span className="inline-flex gap-1"><KbdLight>J</KbdLight><KbdLight>K</KbdLight></span> move</span>
+          <span className="inline-flex items-center gap-1.5"><KbdLight>A</KbdLight> approve</span>
+          <span className="inline-flex items-center gap-1.5"><KbdLight>E</KbdLight> edit</span>
+          <span className="inline-flex items-center gap-1.5"><KbdLight>R</KbdLight> reject</span>
+        </p>
+
         {isOfficer && (
-          <details className="border-t border-line px-3 py-2">
-            <summary className="cursor-pointer select-none text-xs font-medium text-muted hover:text-ink">Demo tools</summary>
+          <details className="border-t border-rl-hairline px-4 py-2.5">
+            <summary className="cursor-pointer select-none text-xs font-medium text-rl-muted hover:text-rl-ink">Demo tools</summary>
             <div className="mt-2 grid gap-1.5">
               <Button size="sm" variant="danger-outline" icon="zap" disabled={busy} onClick={() => void tripwire()}
                 title="Inject a fabricated clause and watch the checker catch it">Inject a fake clause</Button>
@@ -370,14 +359,14 @@ export default function Review() {
                   {sel.needs_careful_review && <Badge tone="danger"><Icon name="alert" className="h-3 w-3" />Needs careful review</Badge>}
                   {sel.is_synthetic && <Badge tone="brand">Demo tripwire</Badge>}
                 </div>
-                <nav aria-label="Clause" className="flex flex-wrap items-center gap-1 text-xs text-muted">
-                  <span className="font-medium text-ink">{sel.circular?.regulator}</span>
+                <nav aria-label="Clause" className="flex flex-wrap items-center gap-1 text-xs text-rl-muted">
+                  <span className="font-medium text-rl-ink">{sel.circular?.regulator}</span>
                   {sel.clause_id.split(' > ').map((part, i, all) => (
                     <Fragment key={i}>
-                      <Icon name="chevron" className="h-3 w-3 text-faint" />
+                      <Icon name="chevron" className="h-3 w-3 text-rl-muted" />
                       {/* No-break spaces tie the page reference to the last crumb's final word, so it never wraps alone. */}
                       {i === all.length - 1
-                        ? <span>{part}<span className="text-faint">{` · page ${sel.page}`}</span></span>
+                        ? <span>{part}<span className="text-rl-muted">{` · page ${sel.page}`}</span></span>
                         : <span>{part}</span>}
                     </Fragment>
                   ))}
@@ -388,24 +377,24 @@ export default function Review() {
                 )}
 
                 {mode === 'edit' ? (
-                  <div className="space-y-3 rounded-lg border border-info/30 bg-info-soft/50 p-3">
+                  <div className="space-y-3 rounded-rl-panel border border-rl-ink/30 bg-rl-neutral-wash/50 p-3">
                     {EDIT_FIELDS.map((f, i) => (
                       <div key={f.key} className="grid gap-1">
-                        <label htmlFor={`edit-${f.key}`} className="text-xs font-medium text-muted">{f.label}</label>
+                        <label htmlFor={`edit-${f.key}`} className="text-xs font-medium text-rl-muted">{f.label}</label>
                         <textarea id={`edit-${f.key}`} rows={f.rows} autoFocus={i === 0} className={cx(controlCls, 'h-auto py-1.5')} value={draft[f.key]}
                           onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} />
-                        {'hint' in f && <p className="text-xs text-faint">{f.hint}</p>}
+                        {'hint' in f && <p className="text-xs text-rl-muted">{f.hint}</p>}
                       </div>
                     ))}
                   </div>
                 ) : (
                   <>
-                    <h2 className="font-serif text-[21px] font-semibold leading-snug tracking-tight">{sel.summary}</h2>
-                    <dl className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
-                      <dt className="text-muted">Action</dt><dd>{sel.action}</dd>
-                      <dt className="text-muted">Responsible</dt><dd>{sel.responsible_function}</dd>
-                      <dt className="text-muted">Deadline</dt>
-                      <dd>{sel.deadline ?? <span className="text-faint">None stated</span>}{sel.priority?.days_to_deadline != null && <span className="text-muted"> ({sel.priority.days_to_deadline} days)</span>}</dd>
+                    <h2 className="text-xl font-semibold leading-snug tracking-tight">{sel.summary}</h2>
+                    <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-2.5 pt-1 text-sm leading-relaxed">
+                      <dt className="text-rl-muted">Action</dt><dd>{sel.action}</dd>
+                      <dt className="text-rl-muted">Responsible</dt><dd>{sel.responsible_function}</dd>
+                      <dt className="text-rl-muted">Deadline</dt>
+                      <dd>{sel.deadline ?? <span className="text-rl-muted">None stated</span>}{sel.priority?.days_to_deadline != null && <span className="text-rl-muted"> ({sel.priority.days_to_deadline} days)</span>}</dd>
                     </dl>
                   </>
                 )}
@@ -414,23 +403,23 @@ export default function Review() {
               <section aria-labelledby="ev">
                 <SectionLabel id="ev">Evidence from the circular</SectionLabel>
                 <figure>
-                  <blockquote className="rounded-r-lg border-l-[3px] border-accent bg-accent-soft/70 px-3.5 py-2.5 font-serif text-[15px] leading-relaxed">
+                  <blockquote className="rounded-r-rl-tag border-l-[3px] border-rl-partial bg-rl-partial-wash/70 px-3.5 py-2.5 text-[15px] leading-relaxed">
                     “{sel.source_quote}”
                   </blockquote>
                   {selQuote && (
-                    <figcaption className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+                    <figcaption className="mt-2 flex flex-wrap items-center gap-2 text-xs text-rl-muted">
                       <Badge tone={selQuote.tone} dot>{selQuote.label}</Badge><span>checked against page {sel.page}</span>
                     </figcaption>
                   )}
                 </figure>
               </section>
 
-              <section aria-labelledby="cf" className="border-t border-line pt-4">
+              <section aria-labelledby="cf" className="border-t border-rl-hairline pt-4">
                 <div className="mb-2 flex items-center justify-between">
                   <SectionLabel id="cf">Why this confidence?</SectionLabel>
                   {conf && <Badge tone={conf.tone}>{sel.confidence.toFixed(2)} · {conf.label}</Badge>}
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-3">
                   <ConfidenceMeter value={sel.confidence_breakdown.llm} label="AI certainty" weight="40%" />
                   <ConfidenceMeter value={sel.confidence_breakdown.quote_match} label="Quote found in PDF" weight="40%" />
                   <ConfidenceMeter value={sel.confidence_breakdown.map_similarity} label="Control match" weight="20%" />
@@ -438,7 +427,7 @@ export default function Review() {
               </section>
 
               {sel.mapping && (
-                <section aria-labelledby="ga" className="border-t border-line pt-4">
+                <section aria-labelledby="ga" className="border-t border-rl-hairline pt-4">
                   <SectionLabel id="ga">Gap analysis</SectionLabel>
                   <div className="mb-2 flex flex-wrap items-center gap-1.5">
                     <CoverageBadge level={sel.mapping.coverage} />
@@ -447,29 +436,29 @@ export default function Review() {
                   </div>
                   <p className="text-sm">
                     {sel.mapping.control
-                      ? <>Matched control <b className="font-semibold">{sel.mapping.control.name}</b> <span className="text-muted">(owner {sel.mapping.control.owner}{sel.mapping.policy ? ` · ${sel.mapping.policy.section}` : ''} · similarity {sel.mapping.similarity.toFixed(2)})</span></>
-                      : <span className="text-muted">No existing control matches this obligation.</span>}
+                      ? <>Matched control <b className="font-semibold">{sel.mapping.control.name}</b> <span className="text-rl-muted">(owner {sel.mapping.control.owner}{sel.mapping.policy ? ` · ${sel.mapping.policy.section}` : ''} · similarity {sel.mapping.similarity.toFixed(2)})</span></>
+                      : <span className="text-rl-muted">No existing control matches this obligation.</span>}
                   </p>
-                  <p className="mt-1.5 text-sm text-ink/80">{sel.mapping.reason}</p>
+                  <p className="mt-1.5 text-sm text-rl-ink/80">{sel.mapping.reason}</p>
                 </section>
               )}
 
               {sel.drafted_action && (
-                <section aria-labelledby="da" className="border-t border-line pt-4">
+                <section aria-labelledby="da" className="border-t border-rl-hairline pt-4">
                   <SectionLabel id="da">Drafted action</SectionLabel>
                   {sel.drafted_action.state === 'needs_rereview' && (
                     <div className="mb-2"><Callout tone="warn" title="Needs re-review">The clause this task rests on was changed or withdrawn in an amendment.</Callout></div>
                   )}
                   <p className="text-sm font-semibold">{sel.drafted_action.title}</p>
-                  <p className="mb-2 text-xs text-muted">Owner {sel.drafted_action.owner}{sel.drafted_action.due_date ? ` · due ${sel.drafted_action.due_date}` : ''}</p>
-                  <pre className="whitespace-pre-wrap rounded-lg border border-line bg-paper p-3 font-mono text-xs leading-relaxed">{sel.drafted_action.draft_update}</pre>
+                  <p className="mb-2 text-xs text-rl-muted">Owner {sel.drafted_action.owner}{sel.drafted_action.due_date ? ` · due ${sel.drafted_action.due_date}` : ''}</p>
+                  <pre className="whitespace-pre-wrap rounded-rl-panel border border-rl-hairline bg-rl-canvas p-3 font-mono text-xs leading-relaxed">{sel.drafted_action.draft_update}</pre>
                 </section>
               )}
 
-              <section aria-labelledby="hi" className="border-t border-line pt-4">
+              <section aria-labelledby="hi" className="border-t border-rl-hairline pt-4">
                 <SectionLabel id="hi">Decision history</SectionLabel>
                 {history.length ? (
-                  <ol className="space-y-1 text-xs text-muted">
+                  <ol className="space-y-1 text-xs text-rl-muted">
                     {history.map((h) => (
                       <li key={h.id} className="flex items-center gap-2">
                         <span className="tabular-nums">{new Date(h.timestamp + 'Z').toLocaleString()}</span>
@@ -477,11 +466,11 @@ export default function Review() {
                       </li>
                     ))}
                   </ol>
-                ) : <p className="text-xs text-faint">No decisions recorded yet.</p>}
+                ) : <p className="text-xs text-rl-muted">No decisions recorded yet.</p>}
               </section>
             </div>
 
-            <div className="border-t border-line bg-paper/60 p-3">
+            <div className="border-t border-rl-hairline bg-rl-canvas/60 p-3">
               {!isOfficer ? (
                 <Callout tone="neutral" title="Read-only for this role">Only a Compliance Officer can approve, edit or reject. Sign out and sign in with an officer account.</Callout>
               ) : mode === 'edit' ? (
@@ -498,10 +487,10 @@ export default function Review() {
                   <Button size="lg" onClick={() => setMode('view')}>Cancel</Button>
                 </div>
               ) : (
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="success" size="lg" icon="check" loading={busy} onClick={() => void decide('approve')}>Approve <Kbd>A</Kbd></Button>
-                  <Button variant="primary" size="lg" icon="pencil" onClick={() => setMode('edit')}>Edit <Kbd>E</Kbd></Button>
-                  <Button variant="danger-outline" size="lg" icon="x" onClick={() => setMode('reject')}>Reject <KbdLight>R</KbdLight></Button>
+                <div className="grid grid-cols-3 gap-2">{/* Three equal buttons on one row at any width; the shortcut legend sits under the queue. */}
+                  <Button variant="primary" size="lg" icon="check" className="w-full px-2" loading={busy} title="Approve (A)" aria-keyshortcuts="A" onClick={() => void decide('approve')}>Approve</Button>
+                  <Button variant="secondary" size="lg" icon="pencil" className="w-full px-2" title="Edit (E)" aria-keyshortcuts="E" onClick={() => setMode('edit')}>Edit</Button>
+                  <Button variant="danger-outline" size="lg" icon="x" className="w-full px-2" title="Reject (R)" aria-keyshortcuts="R" onClick={() => setMode('reject')}>Reject</Button>
                 </div>
               )}
             </div>
@@ -511,34 +500,36 @@ export default function Review() {
 
       {/* ---------------- Source page ---------------- */}
       <Panel className="flex min-h-0 flex-col lg:col-span-2 xl:col-span-1" aria-label="Source page" data-no-shortcuts="">
-        <div className="flex items-center gap-2 border-b border-line px-4 py-3">
-          <Icon name="file" className="h-4 w-4 text-muted" />
+        <div className="flex items-center gap-2.5 border-b border-rl-hairline px-4 py-3">
+          <Icon name="file" className="h-4 w-4 text-rl-muted" />
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={sel?.circular?.title}>{sel?.circular?.title ?? 'Source document'}</h2>
           {sel && <Badge tone="neutral">Page {sel.page}</Badge>}
           {sel && img !== 'error' && (
-            <>
-              <Button size="sm" variant="ghost" aria-pressed={actualSize} onClick={() => setActualSize((v) => !v)}
-                title={actualSize ? 'Fit the page to this pane' : 'Show the page larger; scroll to move around'}>
-                {actualSize ? 'Fit width' : 'Actual size'}
-              </Button>
-              <button type="button" onClick={() => openFile(`/obligations/${sel.id}/page-image?dpi=150`).catch(() => toast('Could not open the page image.', 'danger'))}
-                className={buttonCls('ghost', 'sm')} aria-label={`Open page ${sel.page} full size in a new tab`}>
-                <Icon name="link" className="h-4 w-4" />Open
+            <div className="flex items-center gap-0.5">
+              <button type="button" aria-pressed={actualSize} onClick={() => setActualSize((v) => !v)}
+                aria-label={actualSize ? 'Fit the page to this pane' : 'Show the page at actual size'}
+                title={actualSize ? 'Fit the page to this pane' : 'Show the page larger; scroll to move around'}
+                className={cx(buttonCls('ghost', 'sm'), 'px-2', actualSize && 'bg-rl-neutral-wash text-rl-ink')}>
+                <Icon name="expand" className="h-4 w-4" />
               </button>
-            </>
+              <button type="button" onClick={() => openFile(`/obligations/${sel.id}/page-image?dpi=150`).catch(() => toast('Could not open the page image.', 'danger'))}
+                className={cx(buttonCls('ghost', 'sm'), 'px-2')} title="Open this page in a new tab" aria-label={`Open page ${sel.page} full size in a new tab`}>
+                <Icon name="link" className="h-4 w-4" />
+              </button>
+            </div>
           )}
         </div>
         {sel && sel.confidence_breakdown.quote_match === 0 && (
-          <div className="border-b border-line p-3"><Callout tone="danger" role="alert" title="Quote not found">The quoted text does not appear anywhere in this document. Do not rely on this finding.</Callout></div>
+          <div className="border-b border-rl-hairline p-3"><Callout tone="danger" role="alert" title="Quote not found">The quoted text does not appear anywhere in this document. Do not rely on this finding.</Callout></div>
         )}
         {sel && sel.confidence_breakdown.quote_match > 0 && sel.confidence_breakdown.quote_match < 0.5 && (
-          <div className="border-b border-line p-3"><Callout tone="warn" role="alert" title="Near match only">Check the wording against the highlighted text on the page.</Callout></div>
+          <div className="border-b border-rl-hairline p-3"><Callout tone="warn" role="alert" title="Near match only">Check the wording against the highlighted text on the page.</Callout></div>
         )}
-        <div className="min-h-0 flex-1 overflow-auto bg-neutral-soft p-3 max-xl:max-h-[44rem]">
-          {sel && img === 'loading' && <Skeleton className="mx-auto h-[28rem] w-full max-w-[760px] bg-surface" />}
+        <div className="min-h-0 flex-1 overflow-auto bg-rl-neutral-wash p-3 max-xl:max-h-[44rem]">
+          {sel && img === 'loading' && <Skeleton className="mx-auto h-[28rem] w-full max-w-[760px] bg-rl-surface" />}
           {sel && imgUrl && (
             <img key={selKey} src={imgUrl} alt={`Page ${sel.page} of the source circular, with the quoted clause highlighted`}
-              className={cx('mx-auto rounded bg-surface shadow-card', actualSize ? 'w-auto max-w-none' : 'w-full max-w-[760px]')} />
+              className={cx('mx-auto rounded-rl-tag bg-rl-surface', actualSize ? 'w-auto max-w-none' : 'w-full max-w-[760px]')} />
           )}
           {sel && img === 'error' && (
             <EmptyState icon="file" title="Source page unavailable">The original PDF is missing or unreadable, so the clause cannot be shown in place.</EmptyState>

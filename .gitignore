@@ -12,3 +12,6 @@ data/*.bak
 data/*.log
 data/models/
 data/.auth_secret
+
+.playwright-mcp
+data/model/

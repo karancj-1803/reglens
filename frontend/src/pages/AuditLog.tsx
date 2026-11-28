@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useState } from 'react'
 import { api } from '../api'
-import { Badge, Button, Callout, EmptyState, Icon, PageHeader, Panel, Skeleton, controlCls, cx, useTitle, type Tone } from '../ui'
+import { Badge, Button, Callout, EmptyState, Icon, PageHeader, Panel, Select, Skeleton, useTitle, type Tone } from '../ui'
 
 type Row = { id: number; timestamp: string; actor: string; entity: string; entity_id: number; action: string; before: string; after: string; hash: string }
 type Chain = { ok: boolean; first_bad_row: number | null }
@@ -81,22 +81,20 @@ export default function AuditLog() {
       )}
 
       <Panel>
-        <div className="flex flex-wrap items-end gap-3 border-b border-line px-4 py-3">
+        <div className="flex flex-wrap items-end gap-3 border-b border-rl-hairline px-4 py-3">
           <div className="grid gap-1">
-            <label htmlFor={`${uid}-e`} className="text-xs font-medium text-muted">Entity</label>
-            <select id={`${uid}-e`} className={cx(controlCls, 'w-auto min-w-36')} value={entity} onChange={(e) => setEntity(e.target.value)}>
-              <option value="all">All entities</option><option value="obligation">Findings</option><option value="circular">Circulars</option>
-              <option value="action">Actions</option><option value="pipeline">Pipeline</option>
-            </select>
+            <label htmlFor={`${uid}-e`} className="text-xs font-medium text-rl-muted">Entity</label>
+            <Select id={`${uid}-e`} className="min-w-40" value={entity} onChange={setEntity} options={[
+              { value: 'all', label: 'All entities' }, { value: 'obligation', label: 'Findings' }, { value: 'circular', label: 'Circulars' },
+              { value: 'action', label: 'Actions' }, { value: 'pipeline', label: 'Pipeline' }]} />
           </div>
           <div className="grid gap-1">
-            <label htmlFor={`${uid}-a`} className="text-xs font-medium text-muted">Actor</label>
-            <select id={`${uid}-a`} className={cx(controlCls, 'w-auto min-w-36')} value={actor} onChange={(e) => setActor(e.target.value)}>
-              <option value="all">Anyone</option><option value="officer">Compliance Officer</option><option value="system">System</option>
-              <option value="control_owner">Control Owner</option><option value="head_of_compliance">Head of Compliance</option>
-            </select>
+            <label htmlFor={`${uid}-a`} className="text-xs font-medium text-rl-muted">Actor</label>
+            <Select id={`${uid}-a`} className="min-w-48" value={actor} onChange={setActor} options={[
+              { value: 'all', label: 'Anyone' }, { value: 'officer', label: 'Compliance Officer' }, { value: 'system', label: 'System' },
+              { value: 'control_owner', label: 'Control Owner' }, { value: 'head_of_compliance', label: 'Head of Compliance' }]} />
           </div>
-          {rows && <p className="ml-auto text-xs text-muted"><span className="tabular-nums">{rows.length}</span> {rows.length === 1 ? 'entry' : 'entries'}{rows.length === 200 ? ' (latest 200)' : ''}</p>}
+          {rows && <p className="ml-auto text-xs text-rl-muted"><span className="tabular-nums">{rows.length}</span> {rows.length === 1 ? 'entry' : 'entries'}{rows.length === 200 ? ' (latest 200)' : ''}</p>}
         </div>
 
         {err && <div className="p-4"><Callout tone="danger" title="Could not load the audit log" action={<Button size="sm" onClick={load}>Retry</Button>}>{err}</Callout></div>}
@@ -107,7 +105,7 @@ export default function AuditLog() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[46rem] text-sm">
               <thead>
-                <tr className="border-b border-line text-left text-xs text-muted">
+                <tr className="border-b border-rl-hairline text-left text-xs text-rl-muted">
                   <th scope="col" className="px-4 py-2 font-medium">Time</th>
                   <th scope="col" className="px-3 py-2 font-medium">Actor</th>
                   <th scope="col" className="px-3 py-2 font-medium">Action</th>
@@ -119,26 +117,26 @@ export default function AuditLog() {
                 {rows.map((r) => {
                   const d = describe(r.before, r.after)
                   return (
-                    <tr key={r.id} className="border-b border-line align-top last:border-0 hover:bg-paper">
-                      <td className="whitespace-nowrap px-4 py-2.5 text-xs tabular-nums text-muted">{new Date(r.timestamp + 'Z').toLocaleString()}</td>
+                    <tr key={r.id} className="border-b border-rl-hairline align-top last:border-0 hover:bg-rl-canvas">
+                      <td className="whitespace-nowrap px-4 py-2.5 text-xs tabular-nums text-rl-muted">{new Date(r.timestamp + 'Z').toLocaleString()}</td>
                       <td className="px-3 py-2.5 text-xs capitalize">{label(r.actor)}</td>
-                      <td className="px-3 py-2.5"><Badge tone={ACTION_TONE[r.action] ?? 'neutral'}>{label(r.action)}</Badge><div className="mt-1 text-xs text-faint">{r.entity}{r.entity_id ? ` #${r.entity_id}` : ''}</div></td>
+                      <td className="px-3 py-2.5"><Badge tone={ACTION_TONE[r.action] ?? 'neutral'}>{label(r.action)}</Badge><div className="mt-1 text-xs text-rl-muted">{r.entity}{r.entity_id ? ` #${r.entity_id}` : ''}</div></td>
                       <td className="px-3 py-2.5">
                         {d.changes.length > 0 && (
                           <ul className="space-y-0.5 text-xs">
                             {d.changes.map((c) => (
                               <li key={c.field}>
-                                <span className="font-medium text-muted">{label(c.field)}:</span>{' '}
-                                {c.from !== undefined && <><span className="text-danger line-through decoration-1">{c.from}</span><Icon name="chevron" className="mx-0.5 inline h-3 w-3 text-faint" /></>}
-                                <span className="text-ink">{c.to}</span>
+                                <span className="font-medium text-rl-muted">{label(c.field)}:</span>{' '}
+                                {c.from !== undefined && <><span className="text-rl-gap line-through decoration-1">{c.from}</span><Icon name="chevron" className="mx-0.5 inline h-3 w-3 text-rl-muted" /></>}
+                                <span className="text-rl-ink">{c.to}</span>
                               </li>
                             ))}
                           </ul>
                         )}
-                        {d.reason && <p className="mt-1 text-xs italic text-muted">“{d.reason}”</p>}
-                        {!d.changes.length && !d.reason && <span className="text-xs text-faint">—</span>}
+                        {d.reason && <p className="mt-1 text-xs italic text-rl-muted">“{d.reason}”</p>}
+                        {!d.changes.length && !d.reason && <span className="text-xs text-rl-muted">—</span>}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-right"><code className="rounded bg-paper px-1.5 py-0.5 font-mono text-xs text-muted ring-1 ring-inset ring-line" title={r.hash}>{r.hash.slice(0, 8)}</code></td>
+                      <td className="whitespace-nowrap px-4 py-2.5 text-right"><code className="rounded-rl-tag bg-rl-canvas px-1.5 py-0.5 font-mono text-xs text-rl-muted ring-1 ring-inset ring-rl-hairline" title={r.hash}>{r.hash.slice(0, 8)}</code></td>
                     </tr>
                   )
                 })}

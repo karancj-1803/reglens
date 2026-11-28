@@ -44,8 +44,8 @@ export default function Login() {
       { icon: 'review', text: 'Nothing is approved until a Compliance Officer decides.' },
       { icon: 'ledger', text: 'Each decision is written to a tamper-evident audit log.' },
     ]}>
-          <h1 className="font-serif text-[34px] font-semibold leading-tight tracking-tight">Welcome back</h1>
-          <p className="mt-1.5 text-sm text-muted">Sign in to open the review workspace.</p>
+          <h1 className="text-[34px] font-semibold leading-tight tracking-tight">Welcome back</h1>
+          <p className="mt-1.5 text-sm text-rl-muted">Sign in to open the review workspace.</p>
 
           <form onSubmit={onSubmit} className="mt-6 grid gap-4" noValidate>
             {error && <Callout tone="danger" title="Could not sign in">{error}</Callout>}
@@ -58,7 +58,7 @@ export default function Login() {
                 <input id={`${uid}-password`} type={show ? 'text' : 'password'} name="password" autoComplete="current-password" required
                   value={password} onChange={(e) => setPassword(e.target.value)} className={cx(controlCls, 'w-full pr-14')} />
                 <button type="button" aria-pressed={show} onClick={() => setShow((v) => !v)}
-                  className="absolute inset-y-0 right-0 rounded-r-lg px-3 text-xs font-medium text-muted hover:text-ink">
+                  className="absolute inset-y-0 right-0 rounded-r-rl-tag px-3 text-xs font-medium text-rl-muted hover:text-rl-ink">
                   {show ? 'Hide' : 'Show'}<span className="sr-only"> password</span>
                 </button>
               </div>
@@ -68,22 +68,22 @@ export default function Login() {
             </Button>
           </form>
 
-          <p className="mt-6 text-sm text-muted">New to RegLens? <Link to="/signup" className="font-medium text-brand underline underline-offset-2">Create an account</Link></p>
+          <p className="mt-6 text-sm text-rl-muted">New to RegLens? <Link to="/signup" className="font-medium text-rl-accent underline underline-offset-2">Create an account</Link></p>
 
           {demo.accounts.length > 0 && (
-            <section aria-labelledby={`${uid}-demo`} className="mt-8 rounded-2xl border border-line bg-surface p-4 shadow-card">
+            <section aria-labelledby={`${uid}-demo`} className="mt-8 rounded-rl-panel border border-rl-hairline bg-rl-surface p-4">
               <h2 id={`${uid}-demo`} className="text-sm font-semibold">Demo accounts</h2>
-              <p className="mt-0.5 text-xs text-muted">Demo mode is on. Pick a role to see what it can do; the approval buttons only work for the Compliance Officer.</p>
+              <p className="mt-0.5 text-xs text-rl-muted">Demo mode is on. Pick a role to see what it can do; the approval buttons only work for the Compliance Officer.</p>
               <ul className="mt-3 grid gap-2">
                 {demo.accounts.map((a) => (
                   <li key={a.email}>
                     <button type="button" disabled={!!busy} onClick={() => submit(a.email, demo.password, a.email)}
-                      className="flex w-full items-center justify-between gap-3 rounded-lg border border-line-strong px-3 py-2 text-left transition-colors hover:border-brand hover:bg-brand-soft disabled:opacity-50">
+                      className="flex w-full items-center justify-between gap-3 rounded-rl-panel border border-rl-divider px-3 py-2 text-left transition-colors hover:border-rl-accent hover:bg-rl-accent-wash disabled:opacity-50">
                       <span className="min-w-0">
                         <span className="block text-sm font-medium">{ROLE_LABEL[a.role]}</span>
-                        <span className="block truncate text-xs text-muted">{a.name} · {a.email}</span>
+                        <span className="block truncate text-xs text-rl-muted">{a.name} · {a.email}</span>
                       </span>
-                      <Icon name={busy === a.email ? 'ledger' : 'chevron'} className={cx('h-4 w-4 text-muted', busy === a.email && 'animate-spin')} />
+                      <Icon name={busy === a.email ? 'ledger' : 'chevron'} className={cx('h-4 w-4 text-rl-muted', busy === a.email && 'animate-spin')} />
                     </button>
                   </li>
                 ))}

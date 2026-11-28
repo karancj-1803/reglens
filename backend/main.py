@@ -26,8 +26,10 @@ from mapping import map_and_gap
 from priority import priority
 from models import (Action, AuditLog, Circular, Control, Mapping, Obligation, Page, Policy,
                     SessionLocal, User, init_db)
-from schemas import DiffApply, LoginBody, ObligationPatch, RegisterBody
+from schemas import DiffApply, DpdpScanBody, LoginBody, ObligationPatch, PolicyChatBody, RegisterBody
 import diff as diffmod
+import dpdp_scanner
+import policy_chat
 import tripwire
 from summary import summarise
 from verify import needs_careful_review
@@ -174,6 +176,36 @@ def demo_accounts():
 def health():
     return {"status": "ok", "llm_primary": config.LLM_PRIMARY,
             "gemini_key": bool(config.GEMINI_API_KEY), "groq_key": bool(config.GROQ_API_KEY)}
+
+
+@app.get("/policy-chat/policies")
+def policy_chat_policies(db: Session = Depends(get_db)):
+    """Policy titles the chatbot can be restricted to."""
+    return {"policies": policy_chat.policy_titles(db)}
+
+
+@app.post("/policy-chat")
+def policy_chat_reply(body: PolicyChatBody, db: Session = Depends(get_db)):
+    """FR12: multi-turn answer grounded only in the approved policy handbook.
+    Returns {reply, refused, citations[{policy_id, title, section, snippet, score}], mode}."""
+    if body.policy and body.policy not in policy_chat.policy_titles(db):
+        raise HTTPException(422, "Unknown policy")
+    return policy_chat.answer(db, body.message.strip(), body.history, body.policy)
+
+
+@app.get("/dpdp-scan/sample")
+def dpdp_sample():
+    """FR13: the bundled sample database the scanner runs against (tables, column and row counts)."""
+    return dpdp_scanner.sample_overview()
+
+
+@app.post("/dpdp-scan")
+def dpdp_scan(body: DpdpScanBody):
+    """FR13: scan the sample database for DPDP-relevant personal data. Findings carry reasons, never raw values."""
+    try:
+        return dpdp_scanner.scan(body.tables)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
 
 
 def _ob_dict(o: Obligation) -> dict:

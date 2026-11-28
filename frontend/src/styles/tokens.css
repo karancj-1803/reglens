@@ -1,0 +1,168 @@
+@import "@fontsource-variable/jetbrains-mono";
+
+/*
+  RegLens locked design tokens (CLAUDE.md sections 1-3).
+
+  A quiet, high-precision regulatory instrument: zinc neutrals, one accent, flat hairline borders,
+  6px / 4px radii. Everything here is namespaced "rl" so it sits beside the existing theme in
+  index.css without redefining it. Pages move onto these tokens one at a time, then the old
+  palette is removed. Nothing in this file changes how an existing screen renders.
+
+  Utilities this file adds (Tailwind v4 reads each --color-rl-* / --radius-rl-* / --font-rl-* below):
+    colors   bg-rl-canvas  bg-rl-surface  text-rl-ink  text-rl-muted  border-rl-hairline  text-rl-accent ...
+    radii    rounded-rl-panel (6px)  rounded-rl-tag (4px)  rounded-rl-dot (9999px)
+    fonts    font-rl-sans  font-rl-mono
+    figures  .tabular  .data  (tabular-nums, for clause IDs, pages, confidence, deadlines, counts)
+    rules    .rule-t  .rule-b  .rule-l  .rule-r  .rule-strong-*  .pane
+*/
+@theme static {
+  /* Typography. Plus Jakarta Sans is loaded in main.tsx; JetBrains Mono is imported above. */
+  --font-rl-sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-rl-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  /* Tailwind's own font-sans / font-mono resolve to the same families, so no screen can fall back to a default stack. */
+  --font-sans: var(--font-rl-sans);
+  --font-mono: var(--font-rl-mono);
+
+  /* Palette, 90 / 8 / 2. Canvas and surface carry 90%, hairlines and muted ink 8%, the accent 2%. */
+  --color-rl-canvas: #fafafa;
+  --color-rl-surface: #ffffff;
+  --color-rl-hairline: #e4e4e7;
+  --color-rl-divider: #d4d4d8;
+  --color-rl-ink: #09090b;
+  --color-rl-muted: #52525b;
+
+  /* Single brand accent: primary actions, active tabs, focus rings. Never a status colour. */
+  --color-rl-accent: #0066ff;
+  --color-rl-accent-hover: #0052cc;
+  --color-rl-accent-wash: #eff6ff;
+  --color-rl-on-accent: #ffffff;
+
+  /* Quiet fill for neutral tags, skeletons and meter tracks. */
+  --color-rl-neutral-wash: #f4f4f5;
+
+  /*
+    Semantic status. Restrained and high-contrast: every ink value is >= 4.5:1 on surface and canvas,
+    every tint is a barely-there wash for a 4px tag. Covered / Partial / Gap and High / Medium / Low.
+  */
+  --color-rl-covered: #15803d;
+  --color-rl-covered-wash: #f0fdf4;
+  --color-rl-partial: #a16207;
+  --color-rl-partial-wash: #fefce8;
+  --color-rl-gap: #b91c1c;
+  --color-rl-gap-wash: #fef2f2;
+  --color-rl-sev-high: var(--color-rl-gap);
+  --color-rl-sev-medium: var(--color-rl-partial);
+  --color-rl-sev-low: var(--color-rl-muted);
+
+  /* Review status fills for charts, each >= 3:1 on the surface: pending zinc, approved green, edited ink, rejected red. */
+  --color-rl-status-pending: #71717a;
+  --color-rl-status-approved: var(--color-rl-covered);
+  --color-rl-status-edited: var(--color-rl-ink);
+  --color-rl-status-rejected: var(--color-rl-gap);
+
+  /* Radii: 6px buttons, inputs and panels; 4px compact tags; full only for small status dots. */
+  --radius-rl-panel: 6px;
+  --radius-rl-tag: 4px;
+  --radius-rl-dot: 9999px;
+
+  /* Elevation: flat by default. The only shadow is for popovers and modals. */
+  --shadow-rl-overlay: 0 8px 24px -4px rgb(9 9 11 / 0.08);
+}
+
+/*
+  Dark theme, selected by <html data-theme="dark"> (set by src/theme.ts before first paint).
+  The same zinc scale, inverted: near-black canvas, one step lighter for elevated surfaces, hairlines
+  that stay barely visible. The accent and status inks are lightened so text on dark keeps >= 4.5:1,
+  and on-accent flips to ink because white on the lighter blue falls under 4.5:1.
+*/
+:root[data-theme="dark"] {
+  --color-rl-canvas: #09090b;
+  --color-rl-surface: #131316;
+  --color-rl-hairline: #27272a;
+  --color-rl-divider: #3f3f46;
+  --color-rl-ink: #fafafa;
+  --color-rl-muted: #a1a1aa;
+
+  --color-rl-accent: #3385ff;
+  --color-rl-accent-hover: #5c9dff;
+  --color-rl-on-accent: #09090b;
+  --color-rl-accent-wash: #0a1a33;
+  --color-rl-neutral-wash: #1c1c20;
+  --color-rl-status-pending: #8b8b94;
+
+  --color-rl-covered: #4ade80;
+  --color-rl-covered-wash: #0a2415;
+  --color-rl-partial: #fbbf24;
+  --color-rl-partial-wash: #261c06;
+  --color-rl-gap: #f87171;
+  --color-rl-gap-wash: #2a0f10;
+
+  --shadow-rl-overlay: 0 8px 24px -4px rgb(0 0 0 / 0.5);
+}
+
+:root {
+  --rl-hairline: 1px solid var(--color-rl-hairline);
+  --rl-divider: 1px solid var(--color-rl-divider);
+  /* Low confidence (< 0.6) is flagged in the Review screen; one shared threshold. */
+  --rl-confidence-floor: 0.6;
+}
+
+@layer utilities {
+  /* Tabular figures. Use .data for mono values and .tabular when a sans figure should align. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+  .data {
+    font-family: var(--font-rl-mono);
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+    letter-spacing: -0.01em;
+  }
+
+  /* Hairline rules: 1px, flat, on one edge. -strong uses the darker divider tone. */
+  .rule-t { border-top: var(--rl-hairline); }
+  .rule-b { border-bottom: var(--rl-hairline); }
+  .rule-l { border-left: var(--rl-hairline); }
+  .rule-r { border-right: var(--rl-hairline); }
+  .rule-strong-t { border-top: var(--rl-divider); }
+  .rule-strong-b { border-bottom: var(--rl-divider); }
+  .rule-strong-l { border-left: var(--rl-divider); }
+  .rule-strong-r { border-right: var(--rl-divider); }
+
+  /* A flat inspection pane: elevated surface, hairline border, 6px corners, no shadow. */
+  .pane {
+    background: var(--color-rl-surface);
+    border: var(--rl-hairline);
+    border-radius: var(--radius-rl-panel);
+  }
+
+  /* Popovers and modals only. */
+  .overlay {
+    background: var(--color-rl-surface);
+    border: var(--rl-hairline);
+    border-radius: var(--radius-rl-panel);
+    box-shadow: var(--shadow-rl-overlay);
+  }
+
+  /* Compact metadata tag (clause, page, status): 4px corners, hairline border. */
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.0625rem 0.375rem;
+    border: var(--rl-hairline);
+    border-radius: var(--radius-rl-tag);
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+    color: var(--color-rl-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Accent focus ring, for opt-in use on new components. */
+  .focus-rl:focus-visible {
+    outline: 2px solid var(--color-rl-accent);
+    outline-offset: 2px;
+    border-radius: var(--radius-rl-panel);
+  }
+}

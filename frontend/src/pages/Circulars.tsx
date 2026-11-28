@@ -21,18 +21,19 @@ type Step = 'process' | 'analyze' | 'summary'
 
 function StepCell({ n, title, hint, done, running, children }: { n: number; title: string; hint: string; done: boolean; running: boolean; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 p-4">
-      <div className="flex items-start gap-2.5">
-        <span className={cx('mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-semibold',
-          done ? 'bg-ok-fill text-white' : 'bg-neutral-soft text-muted')} aria-hidden="true">
+    <div className="flex flex-col gap-5 p-5">
+      <div className="flex items-start gap-3">
+        <span className={cx('mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-rl-tag text-xs font-semibold',
+          done ? 'bg-rl-covered text-rl-surface' : 'bg-rl-neutral-wash text-rl-muted')} aria-hidden="true">
           {running ? <Spinner className="h-3.5 w-3.5" /> : done ? <Icon name="check" className="h-3.5 w-3.5" /> : n}
         </span>
-        <div>
-          <h3 className="text-sm font-semibold">{title}{done && <span className="sr-only"> (done)</span>}</h3>
-          <p className="text-xs text-muted">{hint}</p>
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold leading-6">{title}{done && <span className="sr-only"> (done)</span>}</h3>
+          <p className="mt-0.5 text-[13px] leading-relaxed text-rl-muted">{hint}</p>
         </div>
       </div>
-      {children}
+      {/* Pushed to the bottom so the three action buttons sit on one line across the cells. */}
+      <div className="mt-auto">{children}</div>
     </div>
   )
 }
@@ -105,18 +106,18 @@ export default function Circulars() {
   }
 
   return (
-    <div className="fade-in">
+    <div className="fade-in mx-auto max-w-6xl">
       <PageHeader title="Circulars" description="Load a regulatory circular, extract its obligations with their clauses, then analyse the gaps against your controls." />
 
-      <Panel className="mb-5">
-        <div className="border-b border-line px-4 py-3">
+      <Panel className="mb-6">
+        <div className="border-b border-rl-hairline px-5 py-4">
           <h2 className="text-sm font-semibold">Add a circular</h2>
-          <p className="text-xs text-muted">Text-based PDFs only. Scanned PDFs are rejected because every obligation must be checkable against its quote.</p>
+          <p className="mt-1 text-[13px] leading-relaxed text-rl-muted">Text-based PDFs only. Scanned PDFs are rejected because every obligation must be checkable against its quote.</p>
         </div>
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_9rem_10rem_auto] lg:items-end">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 p-5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_9rem_10.5rem_auto] lg:items-end">
           <Field label="PDF file" htmlFor={`${uid}-file`}>
             <input id={`${uid}-file`} type="file" accept="application/pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              className={cx(controlCls, 'cursor-pointer py-1.5 text-xs file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-neutral-soft file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-ink hover:file:bg-line')} />
+              className={cx(controlCls, 'cursor-pointer py-1.5 text-xs file:mr-3 file:cursor-pointer file:rounded-rl-tag file:border-0 file:bg-rl-neutral-wash file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-rl-ink hover:file:bg-rl-hairline')} />
           </Field>
           <Field label="Title" htmlFor={`${uid}-title`}>
             <input id={`${uid}-title`} className={controlCls} value={form.title} placeholder="Defaults to the file name" onChange={(e) => setForm({ ...form, title: e.target.value })} />
@@ -129,14 +130,14 @@ export default function Circulars() {
           </Field>
           <Button variant="primary" icon="upload" loading={busy === 'upload'} disabled={!file} onClick={() => void upload()}>Upload</Button>
         </div>
-        {uploadError && <div className="px-4 pb-4"><Callout tone="danger" title="Upload failed">{uploadError}</Callout></div>}
+        {uploadError && <div className="px-5 pb-5"><Callout tone="danger" title="Upload failed">{uploadError}</Callout></div>}
       </Panel>
 
       {loadError && <Callout tone="danger" title="Could not load circulars" action={<Button size="sm" onClick={load}>Retry</Button>}>{loadError}</Callout>}
-      {!circs && !loadError && <div className="space-y-4"><Skeleton className="h-52 rounded-xl" /><Skeleton className="h-52 rounded-xl" /></div>}
+      {!circs && !loadError && <div className="space-y-4"><Skeleton className="h-52 rounded-rl-panel" /><Skeleton className="h-52 rounded-rl-panel" /></div>}
       {circs && !circs.length && <Panel><EmptyState icon="file" title="No circulars yet">Upload a PDF above to begin.</EmptyState></Panel>}
 
-      <div className="space-y-5">
+      <div className="space-y-6">
         {circs?.map((c) => {
           const r = range[c.id] ?? { from: '', to: '' }
           const key = (s: Step) => `${c.id}:${s}`
@@ -144,23 +145,23 @@ export default function Circulars() {
           const analysed = c.obligation_count > 0 && c.analysed_count >= c.obligation_count
           return (
             <Panel key={c.id} as="article" aria-labelledby={`${uid}-c${c.id}`}>
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4 border-b border-rl-hairline px-5 py-4">
                 <div className="min-w-0">
-                  <div className="mb-1 flex flex-wrap items-center gap-2">
+                  <div className="mb-1.5 flex flex-wrap items-center gap-2">
                     <Badge tone="brand">{c.regulator || 'Regulator'}</Badge>
-                    <span className="text-xs text-muted">{c.page_count} pages{c.issue_date ? ` · issued ${c.issue_date}` : ''}</span>
+                    <span className="text-xs text-rl-muted">{c.page_count} pages{c.issue_date ? ` · issued ${c.issue_date}` : ''}</span>
                   </div>
-                  <h2 id={`${uid}-c${c.id}`} className="font-serif text-lg font-semibold leading-snug">{c.title}</h2>
+                  <h2 id={`${uid}-c${c.id}`} className="text-lg font-semibold leading-snug">{c.title}</h2>
                 </div>
-                <dl className="flex gap-5 text-right">
+                <dl className="flex divide-x divide-rl-hairline">
                   {/* dt before dd so screen readers read "Pending review, 88"; flex-col-reverse keeps the number on top. */}
                   {[['Extracted', c.obligation_count], ['Analysed', c.analysed_count], ['Pending review', c.pending_count]].map(([label, n]) => (
-                    <div key={label as string} className="flex flex-col-reverse"><dt className="text-xs text-muted">{label}</dt><dd className="text-xl font-semibold tabular-nums">{n}</dd></div>
+                    <div key={label as string} className="flex min-w-[5.5rem] flex-col-reverse gap-1 px-5 first:pl-0 last:pr-0"><dt className="text-xs text-rl-muted">{label}</dt><dd className="data text-2xl font-semibold leading-none">{n}</dd></div>
                   ))}
                 </dl>
               </div>
 
-              <div className="grid divide-y divide-line md:grid-cols-3 md:divide-x md:divide-y-0">
+              <div className="grid divide-y divide-rl-hairline md:grid-cols-3 md:divide-x md:divide-y-0">
                 <StepCell n={1} title="Extract obligations" hint="Reads the PDF and pulls out each obligation with its clause, page and verbatim quote." done={c.obligation_count > 0} running={busy === key('process')}>
                   <div className="flex items-end gap-2">
                     <Field label="From page" htmlFor={`${uid}-f${c.id}`}>
@@ -184,24 +185,24 @@ export default function Circulars() {
                 </StepCell>
               </div>
 
-              {note && <div className="border-t border-line p-3" role="status"><Callout tone={note.tone}>{note.text}</Callout></div>}
+              {note && <div className="border-t border-rl-hairline px-5 py-4" role="status"><Callout tone={note.tone}>{note.text}</Callout></div>}
 
               {c.summary && c.summary.length > 0 && (
-                <div className="border-t border-line px-4 py-4">
-                  <div className="mb-2 flex flex-wrap items-center gap-2"><SectionLabel>What changes for us</SectionLabel><AiBadge /></div>
-                  <ul className="space-y-2.5 text-sm">
+                <div className="border-t border-rl-hairline px-5 py-5">
+                  <div className="mb-3 flex flex-wrap items-center gap-2"><SectionLabel>What changes for us</SectionLabel><AiBadge /></div>
+                  <ul className="space-y-3 text-sm leading-relaxed">
                     {c.summary.map((p, i) => (
                       <li key={i} className="flex gap-2.5">
-                        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" aria-hidden="true" />
-                        <div>{p.text}{' '}{p.clauses.map((cl) => <span key={cl} className="mr-1 inline-block rounded bg-paper px-1.5 py-0.5 align-baseline font-mono text-xs text-muted ring-1 ring-inset ring-line">{cl}</span>)}</div>
+                        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-rl-accent" aria-hidden="true" />
+                        <div>{p.text}{' '}{p.clauses.map((cl) => <span key={cl} className="mr-1 inline-block rounded-rl-tag bg-rl-canvas px-1.5 py-0.5 align-baseline font-mono text-xs text-rl-muted ring-1 ring-inset ring-rl-hairline">{cl}</span>)}</div>
                       </li>
                     ))}
                   </ul>
                 </div>
               )}
               {c.pending_count > 0 && (
-                <div className="border-t border-line px-4 py-2.5 text-sm">
-                  <Link to="/review" className="inline-flex items-center gap-1 font-medium text-brand hover:underline">Review {c.pending_count} pending findings<Icon name="chevron" className="h-3.5 w-3.5" /></Link>
+                <div className="border-t border-rl-hairline px-5 py-3.5 text-sm">
+                  <Link to="/review" className="inline-flex items-center gap-1 font-medium text-rl-accent hover:underline">Review {c.pending_count} pending findings<Icon name="chevron" className="h-3.5 w-3.5" /></Link>
                 </div>
               )}
             </Panel>

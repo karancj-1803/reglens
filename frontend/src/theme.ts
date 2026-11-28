@@ -19,7 +19,7 @@ export function currentTheme(): Theme {
 
 function apply(t: Theme) {
   document.documentElement.dataset.theme = t
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t === 'dark' ? '#0b1523' : '#14243a')
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t === 'dark' ? '#09090b' : '#fafafa')
   listeners.forEach((f) => f())
 }
 
