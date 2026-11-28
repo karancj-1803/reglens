@@ -99,6 +99,7 @@ class Mapping(Base):
     coverage: Mapped[str] = mapped_column(String(10), default="gap")  # covered|partial|gap
     severity: Mapped[str] = mapped_column(String(10), default="medium")  # high|medium|low
     reason: Mapped[str] = mapped_column(Text, default="")
+    overridden: Mapped[bool] = mapped_column(default=False)  # an officer changed control/coverage/severity
 
 
 class Action(Base):
@@ -148,3 +149,6 @@ def init_db() -> None:
         cols = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(circulars)")} if engine.dialect.name == "sqlite" else set()
         if cols and "owner_id" not in cols:
             conn.exec_driver_sql("ALTER TABLE circulars ADD COLUMN owner_id INTEGER REFERENCES users(id)")
+        mcols = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(mappings)")} if engine.dialect.name == "sqlite" else set()
+        if mcols and "overridden" not in mcols:
+            conn.exec_driver_sql("ALTER TABLE mappings ADD COLUMN overridden BOOLEAN NOT NULL DEFAULT 0")

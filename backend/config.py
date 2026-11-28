@@ -38,6 +38,9 @@ SEED_PASSWORD = os.getenv("SEED_PASSWORD") or ("reglens-demo" if DEMO_TOOLS else
 # Confidence model (PRD section 7)
 W_LLM, W_QUOTE, W_MAP = 0.4, 0.4, 0.2
 LOW_CONFIDENCE_THRESHOLD = 0.6
+# Bulk approval of routine findings: a Covered finding whose quote is verbatim in the PDF and whose
+# confidence is at least this. Callers may raise it, never lower it.
+BULK_APPROVE_MIN_CONFIDENCE = float(os.getenv("BULK_APPROVE_MIN_CONFIDENCE", "0.9"))
 
 for _d in (CIRCULARS_DIR, CACHE_DIR):
     _d.mkdir(parents=True, exist_ok=True)

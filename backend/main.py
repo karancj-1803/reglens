@@ -26,7 +26,7 @@ from mapping import map_and_gap
 from priority import priority
 from models import (Action, AuditLog, Circular, Control, Mapping, Obligation, Page, Policy,
                     SessionLocal, User, init_db)
-from schemas import DiffApply, DpdpScanBody, LoginBody, ObligationPatch, PolicyChatBody, RegisterBody
+from schemas import BulkReview, DiffApply, DpdpScanBody, LoginBody, ObligationPatch, PolicyChatBody, RegisterBody
 import diff as diffmod
 import dpdp_scanner
 import policy_chat
@@ -308,6 +308,7 @@ def _enrich(db: Session, obs: list[Obligation]) -> list[dict]:
         c, p = (controls.get(m.control_id) if m else None), (policies.get(m.policy_id) if m else None)
         d["mapping"] = None if not m else {
             "coverage": m.coverage, "severity": m.severity, "reason": m.reason, "similarity": m.similarity,
+            "overridden": bool(m.overridden),
             "control": {"id": c.id, "name": c.name, "owner": c.owner} if c else None,
             "policy": {"title": p.title, "section": p.section} if p else None}
         d["priority"] = None if not m else priority(m.severity, m.coverage, o.deadline, o.deadline_kind)
@@ -358,6 +359,39 @@ def _snapshot(o: Obligation) -> dict:
             "responsible_function": o.responsible_function, "deadline": o.deadline}
 
 
+def _mapping_snapshot(m: Mapping | None) -> dict | None:
+    return None if m is None else {"control_id": m.control_id, "coverage": m.coverage, "severity": m.severity}
+
+
+def _apply_mapping_override(db: Session, o: Obligation, body: ObligationPatch, before: dict) -> bool:
+    """Let the officer correct the AI's control, coverage or severity. Returns True if anything changed.
+    The confidence score is left alone; the override is flagged on the mapping and audited."""
+    wants = {"control_id" in body.model_fields_set, body.coverage is not None, body.severity is not None}
+    if wants == {False}:
+        return False
+    m = db.scalars(select(Mapping).where(Mapping.obligation_id == o.id)).first()
+    if m is None:
+        raise HTTPException(400, "This finding has not been analysed yet, so there is no mapping to change")
+    control_id = body.control_id if "control_id" in body.model_fields_set else m.control_id
+    coverage, severity = body.coverage or m.coverage, body.severity or m.severity
+    control = None
+    if control_id is not None:
+        control = db.get(Control, control_id)
+        if control is None:
+            raise HTTPException(400, "Unknown control")
+    if coverage in ("covered", "partial") and control is None:
+        raise HTTPException(400, f"{coverage.title()} needs a matched control. Pick one, or set coverage to Gap")
+    snap = _mapping_snapshot(m)
+    new = {"control_id": control_id, "coverage": coverage, "severity": severity}
+    if new == snap:
+        return False
+    before["mapping"] = snap
+    m.control_id, m.coverage, m.severity = control_id, coverage, severity
+    m.policy_id = control.policy_id if control else None
+    m.overridden = True
+    return True
+
+
 @app.patch("/obligations/{obligation_id}")
 def review_obligation(request: Request, obligation_id: int, body: ObligationPatch, db: Session = Depends(get_db),
                       role: str = Depends(get_role)):
@@ -368,8 +402,10 @@ def review_obligation(request: Request, obligation_id: int, body: ObligationPatc
     if not o:
         raise HTTPException(404, "Obligation not found")
     before = _snapshot(o)
+    mapping_changed = False
     if body.decision == "edit":
         changes = {}
+        mapping_changed = _apply_mapping_override(db, o, body, before)
         for k in EDITABLE:
             v = getattr(body, k)
             if v is None:
@@ -381,7 +417,7 @@ def review_obligation(request: Request, obligation_id: int, body: ObligationPatc
                 raise HTTPException(400, f"{k} cannot be empty")
             if v != before[k]:
                 changes[k] = v
-        if not changes:
+        if not changes and not mapping_changed:
             raise HTTPException(400, "Edit changed nothing")
         for k, v in changes.items():
             setattr(o, k, v)
@@ -391,10 +427,61 @@ def review_obligation(request: Request, obligation_id: int, body: ObligationPatc
     else:
         o.status = "approved" if body.decision == "approve" else "rejected"
     after = _snapshot(o)
+    if mapping_changed:
+        after["mapping"] = _mapping_snapshot(db.scalars(select(Mapping).where(Mapping.obligation_id == o.id)).first())
     if body.reason:
         after["reason"] = body.reason.strip()
     audit.write(db, role, "obligation", o.id, body.decision, before, after)
     return _enrich(db, [o])[0]
+
+
+BULK_REASON = "Bulk approve: routine (Covered, quote verbatim, confidence at or above {floor:.2f})"
+
+
+def _bulk_eligible(request: Request, db: Session, circular_id: int | None, floor: float) -> list[Obligation]:
+    """Pending findings that are safe to approve in one go: Covered, quote verbatim in the PDF, not a demo
+    tripwire, and confident. Decided on the server so the client can never widen the set."""
+    q = (select(Obligation).join(Mapping, Mapping.obligation_id == Obligation.id)
+         .where(Obligation.status == "pending", Obligation.is_synthetic.is_(False), Mapping.coverage == "covered",
+                Obligation.quote_match >= 1.0, Obligation.confidence >= floor))
+    ids = visible_circular_ids(request, db)
+    if ids is not None:
+        q = q.where(Obligation.circular_id.in_(ids))
+    if circular_id:
+        q = q.where(Obligation.circular_id == circular_id)
+    return list(db.scalars(q.order_by(Obligation.id)))
+
+
+@app.post("/obligations/bulk-review")
+def bulk_approve(request: Request, body: BulkReview, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    """Approve routine findings in bulk (FR7). Preview first (confirm=false), then confirm with the count seen."""
+    if role != "officer":
+        raise HTTPException(403, "Only the Compliance Officer can approve findings")
+    if body.circular_id:
+        require_circular(db, request, body.circular_id)
+    floor = max(config.BULK_APPROVE_MIN_CONFIDENCE, body.min_confidence or 0.0)
+    eligible = _bulk_eligible(request, db, body.circular_id, floor)
+    sample = [{"id": o.id, "clause_id": o.clause_id, "summary": o.summary, "confidence": o.confidence}
+              for o in eligible[:5]]
+    if not body.confirm:
+        return {"eligible": len(eligible), "approved": 0, "threshold": floor, "sample": sample}
+    if body.expected_count is None or body.expected_count != len(eligible):
+        raise HTTPException(409, f"The routine set changed ({len(eligible)} now, {body.expected_count} previewed). Preview again.")
+    for o in eligible:
+        before = _snapshot(o)
+        o.status = "approved"
+        after = {**_snapshot(o), "reason": BULK_REASON.format(floor=floor), "bulk": True}
+        audit.write(db, role, "obligation", o.id, "approve", before, after)
+    return {"eligible": len(eligible), "approved": len(eligible), "threshold": floor, "sample": sample}
+
+
+@app.get("/controls")
+def list_controls(db: Session = Depends(get_db)):
+    """The control register, read-only: lets the officer pick a different control when remapping a finding."""
+    pols = {p.id: p for p in db.scalars(select(Policy))}
+    return [{"id": c.id, "name": c.name, "owner": c.owner,
+             "policy": pols[c.policy_id].section if c.policy_id in pols else None}
+            for c in db.scalars(select(Control).order_by(Control.id))]
 
 
 def _highlight_rects(page: "pymupdf.Page", quote: str) -> list:

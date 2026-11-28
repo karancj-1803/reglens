@@ -110,6 +110,17 @@ class ObligationPatch(BaseModel):
     responsible_function: str | None = None
     deadline: str | None = None
     reason: str | None = None
+    # Mapping overrides (decision "edit" only). An explicit null control_id means "no control".
+    control_id: int | None = None
+    coverage: Literal["covered", "partial", "gap"] | None = None
+    severity: Literal["high", "medium", "low"] | None = None
+
+
+class BulkReview(BaseModel):
+    circular_id: int | None = None
+    min_confidence: float | None = Field(default=None, ge=0, le=1)  # can only raise the server floor
+    confirm: bool = False  # false = preview only, nothing is written
+    expected_count: int | None = None  # from the preview; the call fails if the eligible set has changed
 
 
 class RegisterBody(BaseModel):

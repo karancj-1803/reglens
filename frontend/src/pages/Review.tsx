@@ -12,6 +12,7 @@ type Mapping = {
   severity: 'high' | 'medium' | 'low'
   reason: string
   similarity: number
+  overridden: boolean
   control: { id: number; name: string; owner: string } | null
   policy: { title: string; section: string } | null
 }
@@ -37,6 +38,9 @@ type Ob = {
   drafted_action: DraftedAction | null
 }
 type Circ = { id: number; title: string; regulator: string }
+type ControlRow = { id: number; name: string; owner: string; policy: string | null }
+type BulkPreview = { eligible: number; threshold: number; sample: { id: number; clause_id: string; summary: string; confidence: number }[] }
+const NO_CONTROL = 'none'
 type AuditRow = { id: number; timestamp: string; actor: string; action: string }
 
 const EDIT_FIELDS = [
@@ -69,6 +73,9 @@ export default function Review() {
   const [history, setHistory] = useState<AuditRow[]>([])
   const [mode, setMode] = useState<'view' | 'edit' | 'reject'>('view')
   const [draft, setDraft] = useState({ summary: '', action: '', responsible_function: '', deadline: '' })
+  const [map, setMap] = useState({ control: NO_CONTROL, coverage: 'gap', severity: 'medium' }) // mapping override draft
+  const [controls, setControls] = useState<ControlRow[]>([])
+  const [bulk, setBulk] = useState<BulkPreview | null>(null)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [actualSize, setActualSize] = useState(false) // source page: fit the pane, or render larger and scroll
@@ -119,6 +126,7 @@ export default function Review() {
     .catch(() => undefined)
     .finally(() => setCircsKnown(true)), [])
   useEffect(() => { void loadCircs() }, [loadCircs])
+  useEffect(() => { if (isOfficer) api<ControlRow[]>('/controls').then(setControls).catch(() => undefined) }, [isOfficer])
 
   const sel = useMemo(() => rows.find((r) => r.id === selectedId) ?? null, [rows, selectedId])
 
@@ -149,9 +157,17 @@ export default function Review() {
     setReason('')
     if (!sel) { setHistory([]); return }
     setDraft({ summary: sel.summary, action: sel.action, responsible_function: sel.responsible_function, deadline: sel.deadline ?? '' })
+    if (sel.mapping) setMap({ control: sel.mapping.control ? String(sel.mapping.control.id) : NO_CONTROL, coverage: sel.mapping.coverage, severity: sel.mapping.severity })
     api<AuditRow[]>(`/audit?entity=obligation&entity_id=${sel.id}`).then(setHistory).catch(() => setHistory([]))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selKey])
+
+  // Opening Edit always starts the mapping draft from what is on screen now, even if the row's mapping
+  // appeared or changed without its id/status changing (an analysis run, an earlier override).
+  useEffect(() => {
+    if (mode === 'edit' && sel?.mapping) setMap({ control: sel.mapping.control ? String(sel.mapping.control.id) : NO_CONTROL, coverage: sel.mapping.coverage, severity: sel.mapping.severity })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode])
 
   // Keep keyboard focus on the queue row that is selected, so shortcuts keep working as rows change.
   // The target row is already in the DOM (only the selection or a sibling changes), so focus it now.
@@ -173,10 +189,20 @@ export default function Review() {
     const hadQueueFocus = !!listRef.current?.contains(document.activeElement)
     setBusy(true)
     const body: Record<string, string> = { decision }
-    if (decision === 'edit') Object.assign(body, draft)
+    const payload: Record<string, string | number | null> = body
+    if (decision === 'edit') {
+      Object.assign(body, draft)
+      // Send only the mapping fields the officer actually changed; an explicit null clears the control.
+      const m = sel.mapping
+      if (m) {
+        if (map.control !== (m.control ? String(m.control.id) : NO_CONTROL)) payload.control_id = map.control === NO_CONTROL ? null : Number(map.control)
+        if (map.coverage !== m.coverage) payload.coverage = map.coverage
+        if (map.severity !== m.severity) payload.severity = map.severity
+      }
+    }
     if (decision === 'reject' && reason.trim()) body.reason = reason.trim()
     try {
-      const updated = await api<Ob>(`/obligations/${sel.id}`, { method: 'PATCH', body: JSON.stringify(body) })
+      const updated = await api<Ob>(`/obligations/${sel.id}`, { method: 'PATCH', body: JSON.stringify(payload) })
       const idx = rows.findIndex((r) => r.id === sel.id)
       const stays = filters.status === 'all' || filters.status === updated.status
       const next = stays ? rows.map((r) => (r.id === updated.id ? updated : r)) : rows.filter((r) => r.id !== updated.id)
@@ -192,7 +218,33 @@ export default function Review() {
     } finally {
       setBusy(false)
     }
-  }, [sel, busy, draft, reason, rows, filters.status])
+  }, [sel, busy, draft, map, reason, rows, filters.status])
+
+  // Bulk approval of routine findings: the server decides who is eligible; we preview, then confirm the count we saw.
+  const bulkQuery = { circular_id: filters.circular !== 'all' ? Number(filters.circular) : null }
+  const previewBulk = async () => {
+    setBusy(true)
+    try {
+      const p = await api<BulkPreview>('/obligations/bulk-review', { method: 'POST', body: JSON.stringify(bulkQuery) })
+      if (p.eligible === 0) toast('No routine findings are waiting in this view.', 'info')
+      else setBulk(p)
+    } catch (e) { toast(errText(e), 'danger') } finally { setBusy(false) }
+  }
+  const confirmBulk = async () => {
+    if (!bulk) return
+    setBusy(true)
+    try {
+      const r = await api<{ approved: number }>('/obligations/bulk-review', {
+        method: 'POST', body: JSON.stringify({ ...bulkQuery, confirm: true, expected_count: bulk.eligible }) })
+      setBulk(null)
+      await load()
+      toast(`${r.approved} routine finding${r.approved === 1 ? '' : 's'} approved. One audit entry each.`, 'ok')
+    } catch (e) {
+      setBulk(null) // most likely the set changed since the preview: make the officer look again
+      toast(errText(e), 'danger')
+    } finally { setBusy(false) }
+  }
+  useEffect(() => { setBulk(null) }, [filters])
 
   const tripwire = async () => {
     setBusy(true)
@@ -280,6 +332,22 @@ export default function Review() {
             <Select size="sm" ariaLabel="Severity" className="col-span-2" value={filters.severity} onChange={setFilter('severity')} options={[
               { value: 'all', label: 'Any severity' }, { value: 'high', label: 'High' }, { value: 'medium', label: 'Medium' }, { value: 'low', label: 'Low' }]} />
           </div>
+          {isOfficer && filters.status === 'pending' && (bulk ? (
+            <Callout tone="info" title={`Approve ${bulk.eligible} routine finding${bulk.eligible === 1 ? '' : 's'}?`}>
+              <p className="text-xs">Covered, quote verbatim in the PDF, confidence at least <span className="tabular-nums">{bulk.threshold.toFixed(2)}</span>. Each gets its own audit entry.</p>
+              <ul className="mt-1.5 space-y-0.5 text-xs text-rl-muted">
+                {bulk.sample.map((s) => <li key={s.id} className="truncate"><span className="tabular-nums">{s.confidence.toFixed(2)}</span> · {s.clause_id}: {s.summary}</li>)}
+                {bulk.eligible > bulk.sample.length && <li>and <span className="tabular-nums">{bulk.eligible - bulk.sample.length}</span> more</li>}
+              </ul>
+              <div className="mt-2 flex gap-2">
+                <Button size="sm" variant="primary" icon="check" loading={busy} onClick={() => void confirmBulk()}>Approve {bulk.eligible}</Button>
+                <Button size="sm" onClick={() => setBulk(null)}>Cancel</Button>
+              </div>
+            </Callout>
+          ) : (
+            <Button size="sm" variant="secondary" className="w-full" disabled={busy} onClick={() => void previewBulk()}
+              title="Preview Covered findings with a verbatim quote and high confidence, then approve them together">Review routine findings</Button>
+          ))}
         </div>
 
         <ul ref={listRef} className="min-h-0 flex-1 overflow-y-auto max-lg:h-72 max-lg:flex-none" aria-label="Findings">
@@ -386,6 +454,24 @@ export default function Review() {
                         {'hint' in f && <p className="text-xs text-rl-muted">{f.hint}</p>}
                       </div>
                     ))}
+                    {sel.mapping && (
+                      <fieldset className="grid gap-2 border-t border-rl-hairline pt-3">
+                        <legend className="mb-1 text-xs font-medium text-rl-muted">Control mapping (overrides the AI)</legend>
+                        <Select ariaLabel="Matched control" value={map.control} onChange={(v) => setMap({ ...map, control: v, ...(v === NO_CONTROL ? { coverage: 'gap' } : {}) })} options={[
+                          { value: NO_CONTROL, label: 'No matching control' },
+                          ...controls.map((c) => ({ value: String(c.id), label: `${c.name} · ${c.owner}` }))]} />
+                        <div className="grid grid-cols-2 gap-2">
+                          <Select ariaLabel="Coverage" value={map.coverage} onChange={(v) => setMap({ ...map, coverage: v })} options={[
+                            { value: 'covered', label: 'Covered' }, { value: 'partial', label: 'Partial' }, { value: 'gap', label: 'Gap' }]} />
+                          <Select ariaLabel="Severity" value={map.severity} onChange={(v) => setMap({ ...map, severity: v })} options={[
+                            { value: 'high', label: 'High' }, { value: 'medium', label: 'Medium' }, { value: 'low', label: 'Low' }]} />
+                        </div>
+                        {map.coverage !== 'gap' && map.control === NO_CONTROL && (
+                          <p className="text-xs text-rl-gap">{map.coverage === 'covered' ? 'Covered' : 'Partial'} needs a matched control. Pick one, or set coverage to Gap.</p>
+                        )}
+                        <p className="text-xs text-rl-muted">Confidence stays as the AI scored it. The change is flagged as an officer override and written to the audit log.</p>
+                      </fieldset>
+                    )}
                   </div>
                 ) : (
                   <>
@@ -432,6 +518,7 @@ export default function Review() {
                   <div className="mb-2 flex flex-wrap items-center gap-1.5">
                     <CoverageBadge level={sel.mapping.coverage} />
                     <SeverityBadge level={sel.mapping.severity} suffix=" severity" />
+                    {sel.mapping.overridden && <Badge tone="info">Officer override</Badge>}
                     {sel.priority && <Badge tone={sel.priority.band === 'critical' || sel.priority.band === 'high' ? 'danger' : sel.priority.band === 'medium' ? 'warn' : 'neutral'}>Priority {sel.priority.score}</Badge>}
                   </div>
                   <p className="text-sm">
@@ -475,7 +562,8 @@ export default function Review() {
                 <Callout tone="neutral" title="Read-only for this role">Only a Compliance Officer can approve, edit or reject. Sign out and sign in with an officer account.</Callout>
               ) : mode === 'edit' ? (
                 <div className="flex gap-2">
-                  <Button variant="primary" size="lg" icon="check" loading={busy} onClick={() => void decide('edit')}>Save edit</Button>
+                  <Button variant="primary" size="lg" icon="check" loading={busy}
+                    disabled={!!sel.mapping && map.coverage !== 'gap' && map.control === NO_CONTROL} onClick={() => void decide('edit')}>Save edit</Button>
                   <Button size="lg" onClick={() => setMode('view')}>Cancel</Button>
                 </div>
               ) : mode === 'reject' ? (
