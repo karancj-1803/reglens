@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { api, authFetch, errorText } from '../api'
+import { api, authFetch, downloadFile, errorText, openFile } from '../api'
 import { AiBadge, Badge, Button, Callout, EmptyState, Field, Icon, PageHeader, Panel, SectionLabel, Skeleton, Spinner, controlCls, cx, toast, useTitle } from '../ui'
 
 type SummaryPoint = { text: string; clauses: string[] }
@@ -198,6 +198,18 @@ export default function Circulars() {
                       </li>
                     ))}
                   </ul>
+                </div>
+              )}
+              {c.analysed_count > 0 && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-rl-hairline px-5 py-3.5">
+                  <div className="min-w-0 flex-1 basis-64">
+                    <h3 className="text-sm font-semibold">Executive briefing</h3>
+                    <p className="text-[13px] text-rl-muted">Two pages for the CRO or a Board committee. Covers only findings the officer has approved or edited{c.pending_count > 0 ? `; ${c.pending_count} pending are left out` : ''}.</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="secondary" icon="file" onClick={() => openFile(`/circulars/${c.id}/briefing`).catch(() => toast('Could not open the briefing.', 'danger'))}>View or print</Button>
+                    <Button size="sm" variant="secondary" icon="download" onClick={() => downloadFile(`/circulars/${c.id}/briefing?format=md`, `reglens_briefing_${c.id}.md`).catch(() => toast('Could not download the briefing.', 'danger'))}>Markdown</Button>
+                  </div>
                 </div>
               )}
               {c.pending_count > 0 && (

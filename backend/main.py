@@ -28,6 +28,7 @@ from priority import priority
 from models import (Action, AuditLog, Circular, Control, Mapping, Obligation, Page, Policy,
                     SessionLocal, User, init_db)
 from schemas import ActionPatch, BulkReview, DiffApply, DpdpScanBody, LoginBody, ObligationPatch, PolicyChatBody, RegisterBody
+import briefing
 import diff as diffmod
 import dpdp_scanner
 import policy_chat
@@ -276,6 +277,20 @@ def summarise_circular(request: Request, circular_id: int, db: Session = Depends
         raise HTTPException(502, f"Summary failed: {e}")
     audit.write(db, role, "circular", circ.id, "summarise", None, {"points": len(points)})
     return {"circular_id": circ.id, "summary": points}
+
+
+@app.get("/circulars/{circular_id}/briefing")
+def circular_briefing(request: Request, circular_id: int, format: str = "html", db: Session = Depends(get_db)):
+    """Two-page executive briefing for a CRO or Board committee. Read-only, no LLM: it aggregates findings the
+    officer approved or edited. format=html is print-ready (Save as PDF); format=md downloads Markdown."""
+    circ = require_circular(db, request, circular_id)
+    if format not in ("html", "md"):
+        raise HTTPException(400, "format must be html or md")
+    data = briefing.collect(db, circ)
+    if format == "md":
+        return Response(briefing.render_markdown(data), media_type="text/markdown; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="reglens_briefing_{circ.id}.md"'})
+    return Response(briefing.render_html(data), media_type="text/html; charset=utf-8")
 
 
 @app.post("/circulars/{circular_id}/process")
