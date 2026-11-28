@@ -121,6 +121,34 @@ class ActionPatch(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
 
 
+class PolicyIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    section: str = Field(min_length=1, max_length=100)
+    text: str = Field(min_length=1, max_length=20000)
+
+
+class PolicyPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    section: str | None = Field(default=None, min_length=1, max_length=100)
+    text: str | None = Field(default=None, min_length=1, max_length=20000)
+
+
+class ControlIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    description: str = Field(min_length=1, max_length=4000)
+    owner: str = Field(min_length=1, max_length=100)
+    system: str = Field(default="", max_length=100)
+    policy_id: int | None = None
+
+
+class ControlPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, min_length=1, max_length=4000)
+    owner: str | None = Field(default=None, min_length=1, max_length=100)
+    system: str | None = Field(default=None, max_length=100)
+    policy_id: int | None = None  # an explicit null removes the policy link
+
+
 class BulkReview(BaseModel):
     circular_id: int | None = None
     min_confidence: float | None = Field(default=None, ge=0, le=1)  # can only raise the server floor

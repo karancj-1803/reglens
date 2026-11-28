@@ -13,6 +13,7 @@ type Circ = {
   obligation_count: number
   analysed_count: number
   pending_count: number
+  register_stale: boolean // the owner changed their register after this was analysed
   summary: SummaryPoint[] | null
 }
 type Note = { tone: 'info' | 'ok' | 'danger'; text: string }
@@ -78,10 +79,11 @@ export default function Circulars() {
     } finally { setBusy(null) }
   }
 
-  const run = async (c: Circ, step: Step) => {
+  const run = async (c: Circ, step: Step, reanalyze = false) => {
     setBusy(`${c.id}:${step}`)
     setNotes((n) => ({ ...n, [c.id]: { tone: 'info', text: 'Running. A large document can take a few minutes on the free LLM tier.' } }))
     let path = `/circulars/${c.id}/${step}`
+    if (step === 'analyze' && reanalyze) path += '?reanalyze=true'
     if (step === 'process') {
       const r = range[c.id]
       const q = new URLSearchParams()
@@ -185,6 +187,14 @@ export default function Circulars() {
                 </StepCell>
               </div>
 
+              {c.register_stale && (
+                <div className="border-t border-rl-hairline px-5 py-4">
+                  <Callout tone="warn" title="Your register changed after this was analysed"
+                    action={<Button size="sm" disabled={busy !== null} loading={busy === key('analyze')} onClick={() => void run(c, 'analyze', true)}>Re-analyse pending</Button>}>
+                    The mappings may not reflect your current policies and controls. Re-analysing redoes only findings still pending; approved findings and your overrides are left as they are.
+                  </Callout>
+                </div>
+              )}
               {note && <div className="border-t border-rl-hairline px-5 py-4" role="status"><Callout tone={note.tone}>{note.text}</Callout></div>}
 
               {c.summary && c.summary.length > 0 && (

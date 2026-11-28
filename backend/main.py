@@ -27,8 +27,10 @@ from mapping import map_and_gap
 from priority import priority
 from models import (Action, AuditLog, Circular, Control, Mapping, Obligation, Page, Policy,
                     SessionLocal, User, init_db)
-from schemas import ActionPatch, BulkReview, DiffApply, DpdpScanBody, LoginBody, ObligationPatch, PolicyChatBody, RegisterBody
+from schemas import (ActionPatch, BulkReview, ControlIn, ControlPatch, DiffApply, DpdpScanBody, LoginBody,
+                     ObligationPatch, PolicyChatBody, PolicyIn, PolicyPatch, RegisterBody)
 import briefing
+import registers
 import diff as diffmod
 import dpdp_scanner
 import policy_chat
@@ -181,18 +183,19 @@ def health():
 
 
 @app.get("/policy-chat/policies")
-def policy_chat_policies(db: Session = Depends(get_db)):
-    """Policy titles the chatbot can be restricted to."""
-    return {"policies": policy_chat.policy_titles(db)}
+def policy_chat_policies(request: Request, db: Session = Depends(get_db)):
+    """Policy titles the chatbot can be restricted to (the caller's own register, else the sample)."""
+    return {"policies": policy_chat.policy_titles(db, _register_scope(request, db))}
 
 
 @app.post("/policy-chat")
-def policy_chat_reply(body: PolicyChatBody, db: Session = Depends(get_db)):
+def policy_chat_reply(request: Request, body: PolicyChatBody, db: Session = Depends(get_db)):
     """FR12: multi-turn answer grounded only in the approved policy handbook.
     Returns {reply, refused, citations[{policy_id, title, section, snippet, score}], mode}."""
-    if body.policy and body.policy not in policy_chat.policy_titles(db):
+    scope = _register_scope(request, db)
+    if body.policy and body.policy not in policy_chat.policy_titles(db, scope):
         raise HTTPException(422, "Unknown policy")
-    return policy_chat.answer(db, body.message.strip(), body.history, body.policy)
+    return policy_chat.answer(db, body.message.strip(), body.history, body.policy, scope)
 
 
 @app.get("/dpdp-scan/sample")
@@ -250,6 +253,17 @@ def upload_circular(request: Request, file: UploadFile = File(...), title: str =
     return {"id": circ.id, "title": circ.title, "page_count": circ.page_count}
 
 
+def _register_stale(db: Session, c: Circular) -> bool:
+    """True when the circular's owner changed their register after the circular was last analysed, so its
+    mappings may no longer reflect the register."""
+    last = db.scalar(select(func.max(AuditLog.id)).where(
+        AuditLog.entity == "circular", AuditLog.entity_id == c.id, AuditLog.action.in_(["analyze", "reanalyze"])))
+    if last is None:
+        return False
+    reg = db.scalar(select(func.max(AuditLog.id)).where(AuditLog.entity == "register", AuditLog.entity_id == (c.owner_id or 0)))
+    return bool(reg and reg > last)
+
+
 @app.get("/circulars")
 def list_circulars(request: Request, db: Session = Depends(get_db)):
     ids = visible_circular_ids(request, db)
@@ -261,6 +275,7 @@ def list_circulars(request: Request, db: Session = Depends(get_db)):
                               .group_by(Obligation.circular_id)).all())
     return [{"id": c.id, "title": c.title, "regulator": c.regulator, "issue_date": c.issue_date,
              "page_count": c.page_count, "obligation_count": counts.get(c.id, 0),
+             "register_stale": _register_stale(db, c),
              "analysed_count": mapped.get(c.id, 0), "pending_count": pending.get(c.id, 0),
              "summary": json.loads(c.summary) if c.summary else None}
             for c in db.scalars(select(Circular).where(*([Circular.id.in_(ids)] if ids is not None else [])).order_by(Circular.id))]
@@ -565,12 +580,211 @@ def update_action(request: Request, action_id: int, body: ActionPatch, db: Sessi
 
 
 @app.get("/controls")
-def list_controls(db: Session = Depends(get_db)):
-    """The control register, read-only: lets the officer pick a different control when remapping a finding."""
-    pols = {p.id: p for p in db.scalars(select(Policy))}
+def list_controls(request: Request, db: Session = Depends(get_db)):
+    """The caller's control register: lets the officer pick a different control when remapping a finding."""
+    scope = _register_scope(request, db)
+    pols = {p.id: p for p in registers.policies(db, scope)}
     return [{"id": c.id, "name": c.name, "owner": c.owner,
              "policy": pols[c.policy_id].section if c.policy_id in pols else None}
-            for c in db.scalars(select(Control).order_by(Control.id))]
+            for c in registers.controls(db, scope)]
+
+
+# ---------------------------------------------------------------- Register: the user's own policies and controls
+
+def _uid(request: Request) -> int | None:
+    user = getattr(request.state, "user", None)
+    return user.id if user else None
+
+
+def _register_scope(request: Request, db: Session) -> int | None:
+    """Whose register applies to this caller: their own if they have started one, else the shared sample."""
+    return registers.scope_for(db, _uid(request))
+
+
+def _register_writer(request: Request, db: Session, role: str) -> int | None:
+    """The owner id to write under. Officer only, and always into the caller's own register, never the shared
+    sample: the first entry a user adds is what starts their register. (Auth off: the shared register.)"""
+    if role != "officer":
+        raise HTTPException(403, "Only the Compliance Officer can change the register")
+    return _uid(request)
+
+
+def _register_audit(db: Session, request: Request, role: str, action: str, before: object, after: object) -> None:
+    audit.write(db, role, "register", _uid(request) or 0, action, before, after)
+
+
+def _own_policy(db: Session, owner: int | None, policy_id: int) -> Policy:
+    p = db.get(Policy, policy_id)
+    if p is None or p.owner_id != owner:
+        raise HTTPException(404, "Policy not found in your register")
+    return p
+
+
+def _own_control(db: Session, owner: int | None, control_id: int) -> Control:
+    c = db.get(Control, control_id)
+    if c is None or c.owner_id != owner:
+        raise HTTPException(404, "Control not found in your register")
+    return c
+
+
+def _policy_dict(p: Policy) -> dict:
+    return {"id": p.id, "title": p.title, "section": p.section, "text": p.text}
+
+
+def _control_dict(c: Control) -> dict:
+    return {"id": c.id, "name": c.name, "description": c.description, "owner": c.owner, "system": c.system,
+            "policy_id": c.policy_id}
+
+
+@app.get("/register")
+def get_register(request: Request, db: Session = Depends(get_db)):
+    scope = _register_scope(request, db)
+    pols, ctls = registers.policies(db, scope), registers.controls(db, scope)
+    linked = Counter(c.policy_id for c in ctls if c.policy_id)
+    return {"using": "own" if scope is not None else "sample",
+            "policies": [{**_policy_dict(p), "control_count": linked.get(p.id, 0)} for p in pols],
+            "controls": [_control_dict(c) for c in ctls]}
+
+
+@app.post("/register/copy-sample")
+def copy_sample_register(request: Request, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    """Give the caller an editable copy of the shared sample register as their own."""
+    if role != "officer":
+        raise HTTPException(403, "Only the Compliance Officer can change the register")
+    uid = _uid(request)
+    if uid is None:
+        raise HTTPException(400, "Sign in to keep your own register")
+    try:
+        result = registers.copy_sample(db, uid)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    _register_audit(db, request, role, "copy_sample_register", None, result)
+    return result
+
+
+@app.post("/register/policies")
+def add_policy(request: Request, body: PolicyIn, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    owner = _register_writer(request, db, role)
+    title, section = body.title.strip(), body.section.strip()
+    if any(p.title.lower() == title.lower() and p.section.lower() == section.lower() for p in registers.policies(db, owner)):
+        raise HTTPException(409, "That policy section already exists")
+    p = Policy(title=title, section=section, text=body.text.strip(), owner_id=owner)
+    db.add(p)
+    db.flush()
+    _register_audit(db, request, role, "add_policy", None, _policy_dict(p))
+    return _policy_dict(p)
+
+
+@app.patch("/register/policies/{policy_id}")
+def edit_policy(request: Request, policy_id: int, body: PolicyPatch, db: Session = Depends(get_db),
+                role: str = Depends(get_role)):
+    owner = _register_writer(request, db, role)
+    p = _own_policy(db, owner, policy_id)
+    before = _policy_dict(p)
+    for k in ("title", "section", "text"):
+        v = getattr(body, k)
+        if v is not None:
+            setattr(p, k, v.strip())
+    if any(q.id != p.id and q.title.lower() == p.title.lower() and q.section.lower() == p.section.lower()
+           for q in registers.policies(db, owner)):
+        raise HTTPException(409, "That policy section already exists")
+    after = _policy_dict(p)
+    if after == before:
+        raise HTTPException(400, "Edit changed nothing")
+    _register_audit(db, request, role, "edit_policy", before, after)
+    return after
+
+
+@app.delete("/register/policies/{policy_id}")
+def delete_policy(request: Request, policy_id: int, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    owner = _register_writer(request, db, role)
+    p = _own_policy(db, owner, policy_id)
+    use = registers.policy_usage(db, p.id)
+    if use["controls"] or use["findings"]:
+        raise HTTPException(409, f"This policy section is linked to {use['controls']} control(s) and {use['findings']} finding(s). "
+                                 "Unlink the controls first; findings keep their history")
+    before = _policy_dict(p)
+    db.delete(p)
+    _register_audit(db, request, role, "delete_policy", before, None)
+    return {"deleted": policy_id}
+
+
+def _check_control_policy(db: Session, owner: int | None, policy_id: int | None) -> None:
+    if policy_id is not None:
+        _own_policy(db, owner, policy_id)  # a control may only point at a policy in the same register
+
+
+@app.post("/register/controls")
+def add_control(request: Request, body: ControlIn, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    owner = _register_writer(request, db, role)
+    _check_control_policy(db, owner, body.policy_id)
+    name = body.name.strip()
+    if any(c.name.lower() == name.lower() for c in registers.controls(db, owner)):
+        raise HTTPException(409, "A control with that name already exists")
+    c = Control(name=name, description=body.description.strip(), owner=body.owner.strip(), system=body.system.strip(),
+                policy_id=body.policy_id, owner_id=owner)
+    db.add(c)
+    db.flush()
+    _register_audit(db, request, role, "add_control", None, _control_dict(c))
+    return _control_dict(c)
+
+
+@app.patch("/register/controls/{control_id}")
+def edit_control(request: Request, control_id: int, body: ControlPatch, db: Session = Depends(get_db),
+                 role: str = Depends(get_role)):
+    owner = _register_writer(request, db, role)
+    c = _own_control(db, owner, control_id)
+    before = _control_dict(c)
+    if "policy_id" in body.model_fields_set:
+        _check_control_policy(db, owner, body.policy_id)
+        c.policy_id = body.policy_id
+    for k in ("name", "description", "owner", "system"):
+        v = getattr(body, k)
+        if v is not None:
+            setattr(c, k, v.strip())
+    if any(o.id != c.id and o.name.lower() == c.name.lower() for o in registers.controls(db, owner)):
+        raise HTTPException(409, "A control with that name already exists")
+    after = _control_dict(c)
+    if after == before:
+        raise HTTPException(400, "Edit changed nothing")
+    _register_audit(db, request, role, "edit_control", before, after)
+    return after
+
+
+@app.delete("/register/controls/{control_id}")
+def delete_control(request: Request, control_id: int, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    owner = _register_writer(request, db, role)
+    c = _own_control(db, owner, control_id)
+    used = registers.control_usage(db, c.id)
+    if used:
+        raise HTTPException(409, f"This control is the match for {used} finding(s). Re-map them first, or keep the control")
+    before = _control_dict(c)
+    db.delete(c)
+    _register_audit(db, request, role, "delete_control", before, None)
+    return {"deleted": control_id}
+
+
+@app.post("/register/import")
+def import_register(request: Request, kind: str = Form(...), file: UploadFile = File(...),
+                    db: Session = Depends(get_db), role: str = Depends(get_role)):
+    """Add controls or policy sections from a file. Existing entries are never overwritten; duplicates are skipped."""
+    if kind not in ("controls", "policies"):
+        raise HTTPException(400, "kind must be controls or policies")
+    owner = _register_writer(request, db, role)
+    data = file.file.read(registers.MAX_IMPORT_BYTES + 1)
+    if len(data) > registers.MAX_IMPORT_BYTES:
+        raise HTTPException(413, "File is too large (2 MB limit)")
+    name = file.filename or ""
+    try:
+        if kind == "controls":
+            result = registers.import_controls(db, owner, registers.parse_controls(name, data))
+        else:
+            result = registers.import_policies(db, owner, registers.parse_policies(name, data))
+    except registers.RegisterFileError as e:
+        raise HTTPException(422, str(e))
+    if result["added"]:
+        _register_audit(db, request, role, f"import_{kind}", None, {"file": Path(name).name, **result})
+    return result
 
 
 def _highlight_rects(page: "pymupdf.Page", quote: str) -> list:
@@ -661,10 +875,13 @@ def apply_amendment(request: Request, body: DiffApply, db: Session = Depends(get
 
 
 @app.post("/circulars/{circular_id}/analyze")
-def analyze_circular(request: Request, circular_id: int, limit: int | None = None, db: Session = Depends(get_db),
-                     role: str = Depends(get_role)):
-    """Map to controls, analyse gaps, draft actions. `limit` caps obligations per call (quota-friendly)."""
+def analyze_circular(request: Request, circular_id: int, limit: int | None = None, reanalyze: bool = False,
+                     db: Session = Depends(get_db), role: str = Depends(get_role)):
+    """Map to controls, analyse gaps, draft actions. `limit` caps obligations per call (quota-friendly).
+    reanalyze=true first clears the mappings and open tasks of findings still pending (never decided findings or
+    officer overrides), so a changed register is applied to them."""
     require_circular(db, request, circular_id)
+    cleared = registers.clear_pending_analysis(db, circular_id) if reanalyze else None
     try:
         mapped = map_and_gap(db, circular_id, limit=limit)
         drafted = draft_actions(db, circular_id, limit=limit)
@@ -672,7 +889,8 @@ def analyze_circular(request: Request, circular_id: int, limit: int | None = Non
         raise HTTPException(503, f"Offline and not cached: {e}")
     except (LLMError, ValueError) as e:
         raise HTTPException(502, f"Analysis failed: {e}")
-    audit.write(db, role, "circular", circular_id, "analyze", None, {"mapping": mapped, "actions": drafted})
+    audit.write(db, role, "circular", circular_id, "reanalyze" if reanalyze else "analyze", None,
+                {"mapping": mapped, "actions": drafted, **({"cleared": cleared} if cleared else {})})
     return {"circular_id": circular_id, "mapping": mapped, "actions": drafted}
 
 
@@ -787,7 +1005,8 @@ def list_audit(request: Request, db: Session = Depends(get_db), limit: int = 200
     if ids is not None:  # only the history of the user's own circulars, their obligations and actions
         ob_ids = select(Obligation.id).where(Obligation.circular_id.in_(ids))
         act_ids = select(Action.id).where(Action.obligation_id.in_(ob_ids))
-        q = q.where(or_((AuditLog.entity == "circular") & AuditLog.entity_id.in_(ids),
+        q = q.where(or_((AuditLog.entity == "register") & (AuditLog.entity_id == _uid(request)),
+                        (AuditLog.entity == "circular") & AuditLog.entity_id.in_(ids),
                         (AuditLog.entity == "obligation") & AuditLog.entity_id.in_(ob_ids),
                         (AuditLog.entity == "action") & AuditLog.entity_id.in_(act_ids)))
     if entity:

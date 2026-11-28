@@ -11,8 +11,9 @@ from sqlalchemy.orm import Session
 
 import embed
 import llm
+import registers
 from gaps import apply_severity_rules, enforce_coverage
-from models import Control, Mapping, Obligation, Policy
+from models import Circular, Control, Mapping, Obligation, Policy
 from schemas import MapGapBatch, MapGapItem
 from severity import rate_mappings
 from verify import confidence
@@ -46,10 +47,12 @@ def _call(items: list[dict]) -> dict[int, MapGapItem]:
 
 def map_and_gap(db: Session, circular_id: int, batch_size: int = 6, top_k: int = 3,
                 limit: int | None = None) -> dict:
-    controls = db.scalars(select(Control).order_by(Control.id)).all()
-    policies = {p.id: p for p in db.scalars(select(Policy))}
+    circ = db.get(Circular, circular_id)
+    scope = registers.scope_for(db, circ.owner_id if circ else None)  # the circular owner's register, else the sample
+    controls = registers.controls(db, scope)
+    policies = {p.id: p for p in registers.policies(db, scope)}
     if not controls:
-        raise ValueError("No controls loaded. Run seed.py first.")
+        raise ValueError("No controls loaded. Add controls on the Register screen first.")
     done = select(Mapping.obligation_id)
     q = (select(Obligation).where(Obligation.circular_id == circular_id,
                                   Obligation.status != "rejected", Obligation.is_synthetic.is_(False),

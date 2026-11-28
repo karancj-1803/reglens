@@ -77,6 +77,7 @@ class Policy(Base):
     title: Mapped[str] = mapped_column(String(200))
     section: Mapped[str] = mapped_column(String(100))
     text: Mapped[str] = mapped_column(Text)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)  # NULL = shared sample register
 
 
 class Control(Base):
@@ -87,6 +88,7 @@ class Control(Base):
     owner: Mapped[str] = mapped_column(String(100))
     system: Mapped[str] = mapped_column(String(100), default="")
     policy_id: Mapped[int | None] = mapped_column(ForeignKey("policies.id"), nullable=True)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)  # NULL = shared sample register
 
 
 class Mapping(Base):
@@ -153,6 +155,10 @@ def init_db() -> None:
         mcols = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(mappings)")} if engine.dialect.name == "sqlite" else set()
         if mcols and "overridden" not in mcols:
             conn.exec_driver_sql("ALTER TABLE mappings ADD COLUMN overridden BOOLEAN NOT NULL DEFAULT 0")
+        for table in ("policies", "controls"):
+            rcols = {r[1] for r in conn.exec_driver_sql(f"PRAGMA table_info({table})")} if engine.dialect.name == "sqlite" else set()
+            if rcols and "owner_id" not in rcols:
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN owner_id INTEGER REFERENCES users(id)")
         acols = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(actions)")} if engine.dialect.name == "sqlite" else set()
         if acols and "notes" not in acols:
             conn.exec_driver_sql("ALTER TABLE actions ADD COLUMN notes TEXT NOT NULL DEFAULT ''")

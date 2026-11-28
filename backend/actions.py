@@ -10,7 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 import llm
-from models import Action, Control, Mapping, Obligation, Policy
+import registers
+from models import Action, Circular, Mapping, Obligation
 from schemas import ActionBatch, ActionItem
 
 SYSTEM = """You help a compliance team close regulatory gaps. For each finding write:
@@ -43,9 +44,12 @@ def _call(items: list[dict]) -> dict[int, ActionItem]:
 
 
 def draft_actions(db: Session, circular_id: int, batch_size: int = 5, limit: int | None = None) -> dict:
-    owners = sorted({c for c in db.scalars(select(Control.owner))})
-    controls = {c.id: c for c in db.scalars(select(Control))}
-    policies = {p.id: p for p in db.scalars(select(Policy))}
+    circ = db.get(Circular, circular_id)
+    scope = registers.scope_for(db, circ.owner_id if circ else None)  # the circular owner's register, else the sample
+    reg_controls = registers.controls(db, scope)
+    owners = sorted({c.owner for c in reg_controls})
+    controls = {c.id: c for c in reg_controls}
+    policies = {p.id: p for p in registers.policies(db, scope)}
     has_action = select(Action.obligation_id)
     q = (select(Mapping, Obligation).join(Obligation, Obligation.id == Mapping.obligation_id)
          .where(Obligation.circular_id == circular_id, Obligation.status != "rejected",

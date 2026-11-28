@@ -145,12 +145,14 @@ def seed(reset: bool = False) -> None:
     pol_dir = config.DATA_DIR / "policies"
     pol_dir.mkdir(exist_ok=True)
     with SessionLocal() as db:
-        if db.query(Policy).count():
+        # Only the shared sample register (owner_id NULL) is seeded or reset; users' own registers are never touched.
+        if db.query(Policy).filter(Policy.owner_id.is_(None)).count():
             if not reset:
                 print("Already seeded. Use --reset to replace policies/controls (clears mappings and actions).")
                 return
             counts = {"actions": db.query(Action).delete(), "mappings": db.query(Mapping).delete(),
-                      "controls": db.query(Control).delete(), "policies": db.query(Policy).delete()}
+                      "controls": db.query(Control).filter(Control.owner_id.is_(None)).delete(),
+                      "policies": db.query(Policy).filter(Policy.owner_id.is_(None)).delete()}
             audit.write(db, "system", "seed", 0, "reset_register", counts, {"policies": len(POLICIES), "controls": len(CONTROLS)})
         by_section: dict[str, Policy] = {}
         for title, section, text in POLICIES:

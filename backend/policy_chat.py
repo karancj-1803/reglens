@@ -8,10 +8,10 @@ actually retrieved. Anything weaker than that is a refusal, never a guess. When 
 import re
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 import embed
+import registers
 from llm import CacheMiss, LLMError, complete_json
 from models import Policy
 from schemas import ChatTurn, PolicyAnswer
@@ -20,7 +20,7 @@ REFUSAL = ("Approved policies do not cover this question, so I can't answer it. 
            "Please check with the Compliance team or the policy owner.")
 
 NO_POLICIES = ("No approved policies are loaded yet, so there is nothing to answer from. "
-               "Load the policy handbook first (python backend/seed.py).")
+               "Add your policies on the Register screen first.")
 
 # Minimum cosine similarity per embedding backend. Scores are not comparable across backends.
 MIN_SCORE = {"onnx": 0.30, "gemini": 0.55, "tfidf": 0.12}
@@ -63,8 +63,8 @@ def _terms(text: str) -> set[str]:
     return out
 
 
-def policy_titles(db: Session) -> list[str]:
-    return list(dict.fromkeys(db.scalars(select(Policy.title).order_by(Policy.id))))
+def policy_titles(db: Session, scope: int | None = None) -> list[str]:
+    return list(dict.fromkeys(p.title for p in registers.policies(db, scope)))
 
 
 def effective_query(message: str, history: list[ChatTurn]) -> str:
@@ -75,12 +75,9 @@ def effective_query(message: str, history: list[ChatTurn]) -> str:
     return f"{prior} {message}".strip()
 
 
-def retrieve(db: Session, query: str, policy: str | None = None) -> tuple[list[Passage], str]:
+def retrieve(db: Session, query: str, policy: str | None = None, scope: int | None = None) -> tuple[list[Passage], str]:
     """Passages that clear the score threshold AND share vocabulary with the question, best first."""
-    stmt = select(Policy).order_by(Policy.id)
-    if policy:
-        stmt = stmt.where(Policy.title == policy)
-    rows = list(db.scalars(stmt))
+    rows = [p for p in registers.policies(db, scope) if not policy or p.title == policy]
     if not rows or not query.strip():
         return [], "none"
     sims, backend = embed.similarity([query], [f"{p.title}. {p.section}. {p.text}" for p in rows])
@@ -117,11 +114,12 @@ def _extractive(passages: list[Passage]) -> dict:
     return {"reply": reply, "refused": False, "citations": [_citation(top)], "mode": "extractive"}
 
 
-def answer(db: Session, message: str, history: list[ChatTurn], policy: str | None = None) -> dict:
+def answer(db: Session, message: str, history: list[ChatTurn], policy: str | None = None,
+           scope: int | None = None) -> dict:
     """{reply, refused, citations, mode}. Never raises for an unanswerable question: it refuses."""
-    if not db.scalar(select(func.count()).select_from(Policy)):
+    if not registers.policies(db, scope):
         return {"reply": NO_POLICIES, "refused": True, "citations": [], "mode": "refusal"}
-    passages, _ = retrieve(db, effective_query(message, history), policy)
+    passages, _ = retrieve(db, effective_query(message, history), policy, scope)
     if not passages:
         return _refusal()
     try:

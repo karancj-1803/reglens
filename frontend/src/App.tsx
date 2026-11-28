@@ -11,6 +11,7 @@ const Login = lazy(() => import('./pages/Login'))
 const Signup = lazy(() => import('./pages/Signup'))
 const Review = lazy(() => import('./pages/Review'))
 const Actions = lazy(() => import('./pages/Actions'))
+const Register = lazy(() => import('./pages/Register'))
 const Circulars = lazy(() => import('./pages/Circulars'))
 const Amendments = lazy(() => import('./pages/Amendments'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
@@ -22,6 +23,7 @@ const NAV = [
   { to: '/review', label: 'Review', icon: 'review' },
   { to: '/actions', label: 'Actions', icon: 'check' },
   { to: '/circulars', label: 'Circulars', icon: 'file' },
+  { to: '/register', label: 'Register', icon: 'scale' },
   { to: '/amendments', label: 'Amendments', icon: 'diff' },
   { to: '/dashboard', label: 'Dashboard', icon: 'chart' },
   { to: '/policy-chat', label: 'Policy chatbot', icon: 'chat' },
@@ -178,6 +180,7 @@ export default function App() {
             <Route path="/review" element={<Review />} />
             <Route path="/actions" element={<Actions />} />
             <Route path="/circulars" element={<Circulars />} />
+            <Route path="/register" element={<Register />} />
             <Route path="/amendments" element={<Amendments />} />
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/policy-chat" element={<PolicyChat />} />
