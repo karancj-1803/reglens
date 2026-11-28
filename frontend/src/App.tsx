@@ -10,6 +10,7 @@ import { Icon, Logo, Skeleton, ThemeToggle, Toaster, cx } from './ui'
 const Login = lazy(() => import('./pages/Login'))
 const Signup = lazy(() => import('./pages/Signup'))
 const Review = lazy(() => import('./pages/Review'))
+const Actions = lazy(() => import('./pages/Actions'))
 const Circulars = lazy(() => import('./pages/Circulars'))
 const Amendments = lazy(() => import('./pages/Amendments'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
@@ -19,6 +20,7 @@ const DpdpScanner = lazy(() => import('./pages/DpdpScanner'))
 
 const NAV = [
   { to: '/review', label: 'Review', icon: 'review' },
+  { to: '/actions', label: 'Actions', icon: 'check' },
   { to: '/circulars', label: 'Circulars', icon: 'file' },
   { to: '/amendments', label: 'Amendments', icon: 'diff' },
   { to: '/dashboard', label: 'Dashboard', icon: 'chart' },
@@ -174,6 +176,7 @@ export default function App() {
           <Route path="/signup" element={<Signup />} />
           <Route element={<RequireAuth><AppShell /></RequireAuth>}>
             <Route path="/review" element={<Review />} />
+            <Route path="/actions" element={<Actions />} />
             <Route path="/circulars" element={<Circulars />} />
             <Route path="/amendments" element={<Amendments />} />
             <Route path="/dashboard" element={<Dashboard />} />

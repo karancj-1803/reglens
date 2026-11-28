@@ -6,6 +6,7 @@ import re
 import time
 import uuid
 from collections import Counter
+from datetime import date
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -26,7 +27,7 @@ from mapping import map_and_gap
 from priority import priority
 from models import (Action, AuditLog, Circular, Control, Mapping, Obligation, Page, Policy,
                     SessionLocal, User, init_db)
-from schemas import BulkReview, DiffApply, DpdpScanBody, LoginBody, ObligationPatch, PolicyChatBody, RegisterBody
+from schemas import ActionPatch, BulkReview, DiffApply, DpdpScanBody, LoginBody, ObligationPatch, PolicyChatBody, RegisterBody
 import diff as diffmod
 import dpdp_scanner
 import policy_chat
@@ -473,6 +474,79 @@ def bulk_approve(request: Request, body: BulkReview, db: Session = Depends(get_d
         after = {**_snapshot(o), "reason": BULK_REASON.format(floor=floor), "bulk": True}
         audit.write(db, role, "obligation", o.id, "approve", before, after)
     return {"eligible": len(eligible), "approved": len(eligible), "threshold": floor, "sample": sample}
+
+
+ACTION_STATES = ("open", "in_progress", "done", "needs_rereview")
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _action_dict(a: Action, o: Obligation, m: Mapping | None, circ: Circular | None) -> dict:
+    overdue = bool(a.due_date and _ISO_DATE.match(a.due_date) and a.state != "done" and a.due_date < date.today().isoformat())
+    return {"id": a.id, "obligation_id": o.id, "title": a.title, "owner": a.owner, "draft_update": a.draft_update,
+            "due_date": a.due_date, "state": a.state, "notes": a.notes or "", "overdue": overdue,
+            "clause_id": o.clause_id, "summary": o.summary, "status": o.status,
+            "coverage": m.coverage if m else None, "severity": m.severity if m else None,
+            "circular": {"id": circ.id, "title": circ.title, "regulator": circ.regulator} if circ else None}
+
+
+def _visible_action(db: Session, request: Request, action_id: int) -> tuple[Action, Obligation]:
+    a = db.get(Action, action_id)
+    o = db.get(Obligation, a.obligation_id) if a else None
+    ids = visible_circular_ids(request, db)
+    if not a or not o or (ids is not None and o.circular_id not in ids):
+        raise HTTPException(404, "Action not found")
+    return a, o
+
+
+@app.get("/actions")
+def list_actions(request: Request, circular_id: int | None = None, owner: str | None = None,
+                 state: str | None = None, db: Session = Depends(get_db)):
+    """The remediation board: tasks from findings the officer has approved or edited (never unreviewed AI drafts)."""
+    q = (select(Action, Obligation).join(Obligation, Obligation.id == Action.obligation_id)
+         .where(Obligation.status.in_(["approved", "edited"]), Obligation.is_synthetic.is_(False)))
+    ids = visible_circular_ids(request, db)
+    if ids is not None:
+        q = q.where(Obligation.circular_id.in_(ids))
+    if circular_id:
+        q = q.where(Obligation.circular_id == circular_id)
+    if owner:
+        q = q.where(Action.owner == owner)
+    if state:
+        if state not in ACTION_STATES:
+            raise HTTPException(400, f"state must be one of {list(ACTION_STATES)}")
+        q = q.where(Action.state == state)
+    pairs = db.execute(q.order_by(Action.id)).all()
+    maps = {m.obligation_id: m for m in db.scalars(select(Mapping).where(Mapping.obligation_id.in_([o.id for _, o in pairs])))}
+    circs = {c.id: c for c in db.scalars(select(Circular))}
+    rows = [_action_dict(a, o, maps.get(o.id), circs.get(o.circular_id)) for a, o in pairs]
+    # Overdue first, then by due date (undated last), so the board opens on what needs attention.
+    rows.sort(key=lambda r: (not r["overdue"], r["due_date"] is None, r["due_date"] or "", r["id"]))
+    return rows
+
+
+@app.patch("/actions/{action_id}")
+def update_action(request: Request, action_id: int, body: ActionPatch, db: Session = Depends(get_db),
+                  role: str = Depends(get_role)):
+    """Progress a task and record implementation notes. Officers and control owners may; every change is audited."""
+    if role not in ("officer", "control_owner"):
+        raise HTTPException(403, "Only the Compliance Officer or a Control Owner can update actions")
+    a, o = _visible_action(db, request, action_id)
+    if o.status not in ("approved", "edited"):
+        raise HTTPException(409, "This action's finding is not approved, so the task is not active")
+    before = {"state": a.state, "notes": a.notes or ""}
+    after = dict(before)
+    if body.state is not None and body.state != a.state:
+        if a.state == "needs_rereview" and role != "officer":
+            raise HTTPException(403, "Only the Compliance Officer can clear a re-review flag")
+        after["state"] = body.state
+    if body.notes is not None:
+        after["notes"] = body.notes.strip()
+    if after == before:
+        raise HTTPException(400, "Update changed nothing")
+    a.state, a.notes = after["state"], after["notes"]
+    audit.write(db, role, "action", a.id, "update_action", before, after)
+    m = db.scalars(select(Mapping).where(Mapping.obligation_id == o.id)).first()
+    return _action_dict(a, o, m, db.get(Circular, o.circular_id))
 
 
 @app.get("/controls")

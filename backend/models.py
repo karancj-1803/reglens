@@ -111,6 +111,7 @@ class Action(Base):
     draft_update: Mapped[str] = mapped_column(Text, default="")
     due_date: Mapped[str | None] = mapped_column(String(20), nullable=True)
     state: Mapped[str] = mapped_column(String(20), default="open")  # open|in_progress|done|needs_rereview
+    notes: Mapped[str] = mapped_column(Text, default="")  # implementation notes from the control owner
 
 
 class AuditLog(Base):
@@ -152,3 +153,6 @@ def init_db() -> None:
         mcols = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(mappings)")} if engine.dialect.name == "sqlite" else set()
         if mcols and "overridden" not in mcols:
             conn.exec_driver_sql("ALTER TABLE mappings ADD COLUMN overridden BOOLEAN NOT NULL DEFAULT 0")
+        acols = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(actions)")} if engine.dialect.name == "sqlite" else set()
+        if acols and "notes" not in acols:
+            conn.exec_driver_sql("ALTER TABLE actions ADD COLUMN notes TEXT NOT NULL DEFAULT ''")

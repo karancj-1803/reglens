@@ -116,6 +116,11 @@ class ObligationPatch(BaseModel):
     severity: Literal["high", "medium", "low"] | None = None
 
 
+class ActionPatch(BaseModel):
+    state: Literal["open", "in_progress", "done"] | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+
 class BulkReview(BaseModel):
     circular_id: int | None = None
     min_confidence: float | None = Field(default=None, ge=0, le=1)  # can only raise the server floor
