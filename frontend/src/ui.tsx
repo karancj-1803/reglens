@@ -43,6 +43,7 @@ const PATHS: Record<string, string> = {
   copy: 'M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1',
   chat: 'M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z M8 9.5h8 M8 12.5h5',
   scan: 'M4 8V5a1 1 0 0 1 1-1h3 M16 4h3a1 1 0 0 1 1 1v3 M20 16v3a1 1 0 0 1-1 1h-3 M8 20H5a1 1 0 0 1-1-1v-3 M7 12h10',
+  arrowright: 'M5 12h14 M12 5l7 7-7 7',
 }
 
 export function Icon({ name, className = 'h-4 w-4' }: { name: keyof typeof PATHS | string; className?: string }) {
@@ -324,13 +325,69 @@ export function Stat({ label, value, tone, to, hint }: { label: string; value: R
 }
 
 /* ---------- Brand + theme ---------- */
-export function Logo({ className }: { className?: string }) {
+export function Logo({
+  className,
+  variant = 'mark',
+  size = 'md',
+  showWordmark = true,
+}: {
+  className?: string
+  variant?: 'mark' | 'full' | 'icon-only'
+  size?: 'sm' | 'md' | 'lg'
+  showWordmark?: boolean
+}) {
+  const [theme] = useTheme()
+  const dark = theme === 'dark'
+
+  const sizeCls = {
+    sm: 'h-6 w-6',
+    md: 'h-8 w-8',
+    lg: 'h-10 w-10',
+  }[size]
+
+  const textCls = {
+    sm: 'text-sm font-semibold tracking-tight',
+    md: 'text-[17px] font-semibold tracking-tight',
+    lg: 'text-xl font-bold tracking-tight',
+  }[size]
+
+  if (variant === 'full') {
+    return (
+      <span className={cx('inline-flex items-center', className)}>
+        <img
+          src={dark ? '/dark_logo_clean.png' : '/light_logo_clean.png'}
+          alt="RegLens Logo"
+          className={cx(
+            'object-contain select-none',
+            size === 'sm' ? 'h-7 w-auto' : size === 'lg' ? 'h-14 w-auto' : 'h-10 w-auto',
+          )}
+        />
+      </span>
+    )
+  }
+
+  if (variant === 'icon-only') {
+    return (
+      <img
+        src={dark ? '/dark_icon.png' : '/light_icon.png'}
+        alt="RegLens Mark"
+        className={cx('rounded-md object-contain shrink-0 select-none', sizeCls, className)}
+      />
+    )
+  }
+
   return (
     <span className={cx('inline-flex items-center gap-2.5', className)}>
-      <span className="grid h-8 w-8 place-items-center rounded-rl-panel bg-rl-ink text-rl-surface">
-        <Icon name="shield" className="h-[18px] w-[18px]" />
-      </span>
-      <span className="text-[17px] font-semibold leading-none tracking-tight text-rl-ink">RegLens</span>
+      <img
+        src={dark ? '/dark_icon.png' : '/light_icon.png'}
+        alt="RegLens Mark"
+        className={cx('rounded-md object-contain shrink-0 select-none', sizeCls)}
+      />
+      {showWordmark && (
+        <span className={cx('leading-none text-rl-ink', textCls)}>
+          RegLens
+        </span>
+      )}
     </span>
   )
 }
@@ -361,6 +418,7 @@ export function AuthShell({ children, points }: { children: ReactNode; points: {
       </main>
       <aside aria-hidden="true" className="hidden border-l border-rl-hairline bg-rl-canvas lg:block">
         <div className="flex h-full flex-col justify-center gap-8 p-14 xl:p-20">
+          <Logo variant="full" size="lg" className="self-start -ml-2" />
           <p className="max-w-md text-3xl font-semibold leading-tight tracking-tight">AI proposes. An officer decides.</p>
           <ul className="grid max-w-md gap-4 text-sm text-rl-muted">
             {points.map((p) => (

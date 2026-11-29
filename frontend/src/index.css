@@ -1,12 +1,15 @@
 @import "tailwindcss";
 @import "./styles/tokens.css";
 
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 /*
   Global base. Every colour, font and radius comes from styles/tokens.css (the rl-* tokens), light and
   dark. The theme is set on <html data-theme="light|dark"> by src/theme.ts before first paint.
 */
 @layer base {
   html {
+    scroll-behavior: smooth;
     scroll-padding-top: 5rem;
     color-scheme: light;
     -webkit-font-smoothing: antialiased;
