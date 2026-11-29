@@ -26,17 +26,76 @@ const STATUS = {
   edited: 'var(--color-rl-status-edited)', rejected: 'var(--color-rl-status-rejected)',
 }
 const AXIS = { fontSize: 12, fill: 'var(--color-rl-muted)' }
-const TOOLTIP = {
-  cursor: { fill: 'var(--color-rl-neutral-wash)', opacity: 0.6 },
-  contentStyle: { borderRadius: 6, border: '1px solid var(--color-rl-hairline)', fontSize: 12, boxShadow: 'var(--shadow-rl-overlay)' },
-  labelStyle: { color: 'var(--color-rl-ink)', fontWeight: 600 },
-  itemStyle: { color: 'var(--color-rl-ink)' }, // Recharts tints item text with the series colour by default
-}
 // Segments in a stack or ring are split by a surface-coloured hairline, so neighbours never touch.
 const SEGMENT = { stroke: 'var(--color-rl-surface)', strokeWidth: 1 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 // Recharts colours legend text with the series colour; wrap it so the text stays ink and only the swatch is coloured.
 const legendText = (text: string) => <span className="text-rl-ink">{text}</span>
+
+type TooltipItem = {
+  dataKey?: string | number
+  name?: string
+  value?: number | string
+  color?: string
+  fill?: string
+  payload?: Record<string, unknown>
+}
+
+function BarChartTooltip({ active, payload, label }: { active?: boolean; payload?: TooltipItem[]; label?: string | number }) {
+  if (!active || !payload || !payload.length) return null
+
+  const order = ['high', 'medium', 'low']
+  const sorted = [...payload].sort((a, b) => order.indexOf(String(a.dataKey)) - order.indexOf(String(b.dataKey)))
+  const total = sorted.reduce((sum, item) => sum + (Number(item.value) || 0), 0)
+
+  return (
+    <div className="min-w-36 rounded-rl-panel border border-rl-hairline bg-rl-surface px-3 py-2 text-xs shadow-rl-overlay">
+      <div className="flex items-center justify-between gap-3 border-b border-rl-hairline pb-1.5 mb-1.5 font-semibold text-rl-ink">
+        <span>{label ? cap(String(label)) : ''}</span>
+        <span className="font-mono tabular text-rl-muted text-[11px] font-normal">{total} total</span>
+      </div>
+      <div className="space-y-1">
+        {sorted.map((item) => (
+          <div key={String(item.dataKey ?? item.name)} className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5">
+              <span
+                className="h-2 w-2 rounded-full inline-block shrink-0"
+                style={{ backgroundColor: item.color || item.fill || SEV[String(item.dataKey) as keyof typeof SEV] }}
+              />
+              <span className="text-rl-muted">{item.name}</span>
+            </div>
+            <span className="font-mono tabular font-medium text-rl-ink">
+              {item.value}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function PieChartTooltip({ active, payload }: { active?: boolean; payload?: TooltipItem[] }) {
+  if (!active || !payload || !payload.length) return null
+  const item = payload[0]
+  const val = Number(item.value) || 0
+  const name = String(item.name || '')
+  const fill = (item.payload?.fill as string) || item.color || STATUS[name as keyof typeof STATUS]
+
+  return (
+    <div className="min-w-32 rounded-rl-panel border border-rl-hairline bg-rl-surface px-3 py-2 text-xs shadow-rl-overlay">
+      <div className="flex items-center gap-1.5 font-semibold text-rl-ink">
+        <span
+          className="h-2 w-2 rounded-full inline-block shrink-0"
+          style={{ backgroundColor: fill }}
+        />
+        <span>{cap(name)}</span>
+      </div>
+      <div className="mt-1 flex items-center justify-between gap-3 text-rl-muted">
+        <span className="font-mono tabular font-medium text-rl-ink">{val} {val === 1 ? 'finding' : 'findings'}</span>
+      </div>
+    </div>
+  )
+}
 
 function DueChip({ days }: { days: number | null }) {
   if (days === null) return null
@@ -140,7 +199,7 @@ export default function Dashboard() {
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-rl-hairline)" />
                 <XAxis dataKey="coverage" tickFormatter={cap} tick={AXIS} axisLine={false} tickLine={false} />
                 <YAxis allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
-                <Tooltip {...TOOLTIP} labelFormatter={(l) => cap(String(l))} />
+                <Tooltip cursor={{ fill: 'var(--color-rl-neutral-wash)', opacity: 0.6 }} content={<BarChartTooltip />} />
                 <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} formatter={legendText}
                   itemSorter={(item) => ['high', 'medium', 'low'].indexOf(String(item.dataKey))} />
                 <Bar dataKey="high" stackId="s" fill={SEV.high} name="High" {...SEGMENT} />
@@ -160,7 +219,7 @@ export default function Dashboard() {
                 <Pie data={statusData} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="82%" paddingAngle={statusData.filter((s) => s.value).length > 1 ? 2 : 0} {...SEGMENT}>
                   {statusData.map((s) => <Cell key={s.name} fill={STATUS[s.name as keyof typeof STATUS]} />)}
                 </Pie>
-                <Tooltip {...TOOLTIP} formatter={(v, n) => [v, cap(String(n))]} />
+                <Tooltip content={<PieChartTooltip />} />
                 <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12 }} formatter={(name: string) => legendText(`${cap(name)} ${data.by_status[name] ?? 0}`)} />
               </PieChart>
             </ResponsiveContainer>

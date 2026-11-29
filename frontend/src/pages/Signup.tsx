@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { ROLE_LABEL, demoAccounts, signUp, useSession, type Role } from '../api'
-import { AuthShell, Button, Callout, Field, Select, controlCls, cx, useTitle } from '../ui'
+import { AuthShell, Button, Callout, Field, Icon, Select, controlCls, cx, useTitle } from '../ui'
 
 export default function Signup() {
   useTitle('Create account')
@@ -63,10 +63,12 @@ export default function Signup() {
               <div className="relative">
                 <input id={`${uid}-password`} type={show ? 'text' : 'password'} name="password" autoComplete="new-password" required minLength={8}
                   aria-invalid={tooShort || undefined} value={password} onChange={(e) => setPassword(e.target.value)}
-                  className={cx(controlCls, 'w-full pr-14', tooShort && 'border-rl-gap')} />
+                  className={cx(controlCls, 'w-full pr-10', tooShort && 'border-rl-gap')} />
                 <button type="button" aria-pressed={show} onClick={() => setShow((v) => !v)}
-                  className="absolute inset-y-0 right-0 rounded-r-rl-tag px-3 text-xs font-medium text-rl-muted hover:text-rl-ink">
-                  {show ? 'Hide' : 'Show'}<span className="sr-only"> password</span>
+                  aria-label={show ? 'Hide password' : 'Show password'}
+                  title={show ? 'Hide password' : 'Show password'}
+                  className="absolute inset-y-0 right-0 flex items-center justify-center rounded-r-rl-panel px-3 text-rl-muted transition-colors hover:text-rl-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-rl-accent">
+                  <Icon name={show ? 'eyeoff' : 'eye'} className="h-4 w-4" />
                 </button>
               </div>
             </Field>
