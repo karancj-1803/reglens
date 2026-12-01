@@ -57,7 +57,7 @@ if (typeof window !== 'undefined') {
 }
 
 async function fetchRegLensUser(accessToken: string): Promise<User> {
-  const meRes = await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${accessToken}` } })
+  const meRes = await fetch(`${API_BASE}/auth/me`, { headers: { Authorization: `Bearer ${accessToken}` } })
   if (!meRes.ok) throw new Error(await errorText(meRes))
   return (await meRes.json()) as User
 }
@@ -85,7 +85,7 @@ export async function signIn(email: string, password: string): Promise<User> {
     setSession({ token: data.access_token, refreshToken: data.refresh_token, user })
     return user
   }
-  const res = await fetch('/api/auth/login', {
+  const res = await fetch(`${API_BASE}/auth/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
   })
   if (!res.ok) throw new Error(await errorText(res))
@@ -110,7 +110,7 @@ export async function signUp(name: string, email: string, password: string, role
     setSession({ token: data.access_token, refreshToken: data.refresh_token, user })
     return user
   }
-  const res = await fetch('/api/auth/register', {
+  const res = await fetch(`${API_BASE}/auth/register`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, email, password, role }),
   })
   if (!res.ok) throw new Error(await errorText(res))
@@ -121,7 +121,7 @@ export async function signUp(name: string, email: string, password: string, role
 
 export type DemoAccounts = { accounts: { email: string; name: string; role: Role }[]; password: string }
 export const demoAccounts = (): Promise<DemoAccounts> =>
-  fetch('/api/auth/demo-accounts').then((r) => (r.ok ? r.json() : { accounts: [], password: '' })).catch(() => ({ accounts: [], password: '' }))
+  fetch(`${API_BASE}/auth/demo-accounts`).then((r) => (r.ok ? r.json() : { accounts: [], password: '' })).catch(() => ({ accounts: [], password: '' }))
 
 /** FastAPI error bodies are {"detail": "..."}; show that rather than the raw JSON. */
 export async function errorText(res: Response): Promise<string> {
