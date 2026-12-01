@@ -32,8 +32,6 @@ data/*.sqlite3
 data/*.bak
 data/*.log
 data/circulars/*.pdf
-data/models/
-data/model/
 
 # Logs & OS / Editor files
 *.log

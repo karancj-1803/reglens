@@ -76,7 +76,7 @@ def require_auth(request: Request, authorization: str = Header(default=""), db: 
 
 
 app = FastAPI(title="RegLens", version="0.1.0", lifespan=lifespan, dependencies=[Depends(require_auth)])
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"],
+app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS,
                    allow_methods=["*"], allow_headers=["*"])
 
 

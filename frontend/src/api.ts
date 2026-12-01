@@ -5,6 +5,7 @@ export type Role = 'officer' | 'control_owner' | 'head_of_compliance'
 export type User = { id: number; email: string; name: string; role: Role }
 type Session = { token: string; refreshToken?: string; user: User }
 
+const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '') || '/api'
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL ?? '').replace(/\/+$/, '')
 const SUPABASE_KEY =
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY || ''
@@ -45,7 +46,7 @@ export const signOut = () => {
     void fetch(`${SUPABASE_URL}/auth/v1/logout`, {
       method: 'POST',
       headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${session.token}` },
-    }).catch(() => {})
+    }).catch(() => { })
   }
   setSession(null)
 }
@@ -157,12 +158,12 @@ async function refreshSupabaseSession(): Promise<Session | null> {
 export async function authFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers)
   if (session) headers.set('Authorization', `Bearer ${session.token}`)
-  let res = await fetch(`/api${path}`, { ...init, headers })
+  let res = await fetch(`${API_BASE}${path}`, { ...init, headers })
   if (res.status === 401 && session) {
     const refreshed = await refreshSupabaseSession()
     if (refreshed) {
       headers.set('Authorization', `Bearer ${refreshed.token}`)
-      res = await fetch(`/api${path}`, { ...init, headers })
+      res = await fetch(`${API_BASE}${path}`, { ...init, headers })
     }
     if (res.status === 401) setSession(null)
   }

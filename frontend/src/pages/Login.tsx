@@ -56,10 +56,12 @@ export default function Login() {
         <Field label="Password" htmlFor={`${uid}-password`}>
           <div className="relative">
             <input id={`${uid}-password`} type={show ? 'text' : 'password'} name="password" autoComplete="current-password" required
-              value={password} onChange={(e) => setPassword(e.target.value)} className={cx(controlCls, 'w-full pr-14')} />
+              value={password} onChange={(e) => setPassword(e.target.value)} className={cx(controlCls, 'w-full pr-10')} />
             <button type="button" aria-pressed={show} onClick={() => setShow((v) => !v)}
-              className="absolute inset-y-0 right-0 rounded-r-rl-tag px-3 text-xs font-medium text-rl-muted hover:text-rl-ink">
-              {show ? 'Hide' : 'Show'}<span className="sr-only"> password</span>
+              aria-label={show ? 'Hide password' : 'Show password'}
+              title={show ? 'Hide password' : 'Show password'}
+              className="absolute inset-y-0 right-0 flex items-center rounded-r-rl-tag px-3 text-rl-muted hover:text-rl-ink">
+              <Icon name={show ? 'eyeoff' : 'eye'} className="h-4 w-4" />
             </button>
           </div>
         </Field>

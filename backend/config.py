@@ -72,5 +72,8 @@ for _d in (CIRCULARS_DIR, CACHE_DIR):
 # pinned onnxruntime 1.18.1 loads. Order for "auto": local ONNX MiniLM (if model files are present),
 # then Gemini embeddings (cached on disk), then a local TF-IDF fallback.  auto | onnx | gemini | tfidf
 EMBED_BACKEND = os.getenv("EMBED_BACKEND", "auto")
-MODEL_DIR = Path(os.getenv("EMBED_MODEL_DIR", DATA_DIR / "models" / "all-MiniLM-L6-v2"))
+MODEL_DIR = Path(os.getenv("EMBED_MODEL_DIR", DATA_DIR / "model" / "all-MiniLM-L6-v2"))
 EMBED_MODEL = os.getenv("EMBED_MODEL", "gemini-embedding-001")
+
+# Comma-separated frontend origins allowed by CORS (e.g. "https://reglens.vercel.app,http://localhost:5173").
+CORS_ORIGINS = [o.strip().rstrip("/") for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()]
