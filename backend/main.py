@@ -13,15 +13,16 @@ from pathlib import Path
 import pymupdf
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 import audit
 import auth
 import config
+import storage
 from actions import draft_actions
 from extract import classify_deadline, extract_circular
-from ingest import ScannedPdfError, parse_pdf, sha256_file
+from ingest import ScannedPdfError, parse_pdf, parse_pdf_bytes, sha256_bytes, sha256_file
 from llm import CacheMiss, LLMError
 from mapping import map_and_gap
 from priority import priority
@@ -233,17 +234,25 @@ def upload_circular(request: Request, file: UploadFile = File(...), title: str =
                     role: str = Depends(get_role)):
     if not (file.filename or "").lower().endswith(".pdf"):
         raise HTTPException(400, "Upload a .pdf file")
-    # A unique prefix, so two users uploading the same filename never overwrite each other.
-    dest = config.CIRCULARS_DIR / f"{uuid.uuid4().hex[:8]}_{Path(file.filename).name}"
-    dest.write_bytes(file.file.read())
+    raw = file.file.read()
     try:
-        pages = parse_pdf(dest)
+        pages = parse_pdf_bytes(raw)
     except ScannedPdfError as e:
-        dest.unlink(missing_ok=True)
         raise HTTPException(422, str(e))
     user = getattr(request.state, "user", None)
+    obj_name = f"{uuid.uuid4().hex[:8]}_{Path(file.filename).name}"
+    if storage.is_supabase_storage_enabled():
+        obj_key = f"{user.id if user else 'shared'}/{obj_name}"
+        try:
+            stored_path = storage.upload_pdf(obj_key, raw)
+        except RuntimeError as e:
+            raise HTTPException(502, str(e))
+    else:
+        dest = config.CIRCULARS_DIR / obj_name
+        dest.write_bytes(raw)
+        stored_path = str(dest)
     circ = Circular(title=title or Path(file.filename).stem, regulator=regulator, issue_date=issue_date or None,
-                    file_path=str(dest), file_sha256=sha256_file(dest), page_count=len(pages),
+                    file_path=stored_path, file_sha256=sha256_bytes(raw), page_count=len(pages),
                     owner_id=user.id if user else None)
     circ.pages = [Page(page_no=n, text=t) for n, t in pages]
     db.add(circ)
@@ -279,6 +288,33 @@ def list_circulars(request: Request, db: Session = Depends(get_db)):
              "analysed_count": mapped.get(c.id, 0), "pending_count": pending.get(c.id, 0),
              "summary": json.loads(c.summary) if c.summary else None}
             for c in db.scalars(select(Circular).where(*([Circular.id.in_(ids)] if ids is not None else [])).order_by(Circular.id))]
+
+
+@app.delete("/circulars/{circular_id}")
+def delete_circular(request: Request, circular_id: int, db: Session = Depends(get_db), role: str = Depends(get_role)):
+    circ = require_circular(db, request, circular_id)
+    ob_ids = list(db.scalars(select(Obligation.id).where(Obligation.circular_id == circular_id)))
+    if ob_ids:
+        db.execute(delete(Action).where(Action.obligation_id.in_(ob_ids)))
+        db.execute(delete(Mapping).where(Mapping.obligation_id.in_(ob_ids)))
+        db.execute(delete(Obligation).where(Obligation.circular_id == circular_id))
+    db.execute(update(Circular).where(Circular.supersedes_id == circular_id).values(supersedes_id=None))
+    file_path = circ.file_path
+    title = circ.title
+    sha = circ.file_sha256
+    db.delete(circ)
+    db.flush()
+    other_refs = db.scalar(select(func.count()).select_from(Circular).where(Circular.file_path == file_path))
+    if file_path and not other_refs:
+        if file_path.startswith(storage.SUPABASE_PREFIX):
+            try:
+                storage.delete_pdf(file_path)
+            except RuntimeError:
+                pass
+        else:
+            Path(file_path).unlink(missing_ok=True)
+    audit.write(db, role, "circular", circular_id, "delete", {"title": title, "sha256": sha}, None)
+    return {"deleted": circular_id}
 
 
 @app.post("/circulars/{circular_id}/summary")
@@ -806,9 +842,21 @@ def page_image(request: Request, obligation_id: int, dpi: int = 110, db: Session
     """The source page as a PNG with the quoted clause highlighted (the proof the officer checks)."""
     o = require_obligation(db, request, obligation_id)
     circ = db.get(Circular, o.circular_id) if o else None
-    if not o or not circ or not Path(circ.file_path).is_file():
+    if not o or not circ:
         raise HTTPException(404, "Source page not available")
-    with pymupdf.open(circ.file_path) as doc:
+    if circ.file_path.startswith(storage.SUPABASE_PREFIX):
+        try:
+            pdf_bytes = storage.download_pdf(circ.file_path)
+        except RuntimeError as e:
+            raise HTTPException(502, str(e))
+        if not pdf_bytes:
+            raise HTTPException(404, "Source page not available")
+        doc_ctx = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    else:
+        if not Path(circ.file_path).is_file():
+            raise HTTPException(404, "Source page not available")
+        doc_ctx = pymupdf.open(circ.file_path)
+    with doc_ctx as doc:
         if not 1 <= o.page <= len(doc):
             raise HTTPException(404, "Page out of range")
         page = doc[o.page - 1]

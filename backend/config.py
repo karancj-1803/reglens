@@ -10,7 +10,17 @@ load_dotenv(ROOT / ".env")
 DATA_DIR = ROOT / "data"
 CIRCULARS_DIR = DATA_DIR / "circulars"
 CACHE_DIR = DATA_DIR / "cache"
-DB_URL = os.getenv("DATABASE_URL", f"sqlite:///{(DATA_DIR / 'reglens.db').as_posix()}")
+_raw_db_url = os.getenv("DATABASE_URL") or f"sqlite:///{(DATA_DIR / 'reglens.db').as_posix()}"
+if _raw_db_url.startswith(("http://", "https://")):
+    raise ValueError(
+        "DATABASE_URL must be a PostgreSQL connection string (postgresql+psycopg://...), "
+        "not an https:// URL. Put your https://<project>.supabase.co URL in SUPABASE_URL / VITE_SUPABASE_URL."
+    )
+if _raw_db_url.startswith("postgres://"):
+    _raw_db_url = _raw_db_url.replace("postgres://", "postgresql+psycopg://", 1)
+elif _raw_db_url.startswith("postgresql://"):
+    _raw_db_url = _raw_db_url.replace("postgresql://", "postgresql+psycopg://", 1)
+DB_URL = _raw_db_url
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
@@ -31,6 +41,19 @@ DEMO_TOOLS = os.getenv("DEMO_TOOLS", "1") == "1"
 AUTH_REQUIRED = os.getenv("AUTH_REQUIRED", "1") == "1"
 AUTH_SECRET = os.getenv("AUTH_SECRET", "")
 AUTH_TOKEN_TTL_H = float(os.getenv("AUTH_TOKEN_TTL_H", "12"))
+
+# Supabase Auth (optional). When SUPABASE_URL is set, bearer tokens are verified as Supabase JWTs
+# via JWKS (or SUPABASE_JWT_SECRET for legacy HS256). Leave blank to use local HMAC tokens.
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+SUPABASE_PUBLISHABLE_KEY = (
+    os.getenv("SUPABASE_PUBLISHABLE_KEY")
+    or os.getenv("SUPABASE_ANON_KEY")
+    or os.getenv("VITE_SUPABASE_PUBLISHABLE_KEY")
+    or os.getenv("VITE_SUPABASE_ANON_KEY", "")
+)
+SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET", "")
+SUPABASE_SECRET_KEY = os.getenv("SUPABASE_SECRET_KEY") or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+SUPABASE_STORAGE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "circulars")
 # Accounts seeded on first start when the users table is empty. In demo mode the password defaults to
 # "reglens-demo"; otherwise set SEED_PASSWORD or no account is created.
 SEED_PASSWORD = os.getenv("SEED_PASSWORD") or ("reglens-demo" if DEMO_TOOLS else "")

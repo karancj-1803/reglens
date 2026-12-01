@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useState } from 'react'
 import { api } from '../api'
-import { Badge, Button, Callout, EmptyState, Icon, PageHeader, Panel, Select, Skeleton, useTitle, type Tone } from '../ui'
+import { Badge, Button, Callout, EmptyState, Icon, PageHeader, Panel, Select, Skeleton, formatTimestamp, useTitle, type Tone } from '../ui'
 
 type Row = { id: number; timestamp: string; actor: string; entity: string; entity_id: number; action: string; before: string; after: string; hash: string }
 type Chain = { ok: boolean; first_bad_row: number | null }
@@ -118,7 +118,7 @@ export default function AuditLog() {
                   const d = describe(r.before, r.after)
                   return (
                     <tr key={r.id} className="border-b border-rl-hairline align-top last:border-0 hover:bg-rl-canvas">
-                      <td className="whitespace-nowrap px-4 py-2.5 text-xs tabular-nums text-rl-muted">{new Date(r.timestamp + 'Z').toLocaleString()}</td>
+                      <td className="whitespace-nowrap px-4 py-2.5 text-xs tabular-nums text-rl-muted">{formatTimestamp(r.timestamp)}</td>
                       <td className="px-3 py-2.5 text-xs capitalize">{label(r.actor)}</td>
                       <td className="px-3 py-2.5"><Badge tone={ACTION_TONE[r.action] ?? 'neutral'}>{label(r.action)}</Badge><div className="mt-1 text-xs text-rl-muted">{r.entity}{r.entity_id ? ` #${r.entity_id}` : ''}</div></td>
                       <td className="px-3 py-2.5">

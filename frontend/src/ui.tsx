@@ -8,6 +8,14 @@ import { useTheme } from './theme'
 
 export const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ')
 
+/** Parse an ISO timestamp (naive UTC from SQLite or offset-aware from Postgres) into a local string. */
+export function formatTimestamp(ts: string): string {
+  const iso = ts.trim().replace(' ', 'T')
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`
+  const d = new Date(normalized)
+  return Number.isNaN(d.getTime()) ? ts : d.toLocaleString()
+}
+
 /* ---------- Icons (inline SVG, 24px grid, stroke-based; no icon dependency) ---------- */
 const PATHS: Record<string, string> = {
   shield: 'M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6L12 3z M8.8 12.2l2.2 2.2 4.4-4.6',
@@ -177,9 +185,11 @@ export function Select({ value, onChange, options, id, ariaLabel, className, dis
     const above = r.top - 8
     const up = below < 200 && above > below
     // Wide enough for the trigger, then sized to the longest option; anchored to the edge the trigger is aligned to.
-    setPos({ minW: Math.max(r.width, 176), maxH: Math.min(288, up ? above : below),
+    setPos({
+      minW: Math.max(r.width, 176), maxH: Math.min(288, up ? above : below),
       ...(align === 'right' ? { right: Math.max(8, window.innerWidth - r.right) } : { left: Math.max(8, r.left) }),
-      ...(up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }) })
+      ...(up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 })
+    })
   }
 
   const show = () => { if (disabled) return; setActive(Math.max(sel, 0)); place(); setOpen(true) }

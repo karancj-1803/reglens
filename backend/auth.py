@@ -85,6 +85,97 @@ def read_token(token: str) -> int | None:
         return None
 
 
+_jwk_client = None
+_token_cache: dict[str, tuple[dict, float]] = {}
+
+
+def _verify_supabase_via_api(token: str) -> dict | None:
+    """Fallback token verification via Supabase /auth/v1/user when PyJWT is unavailable."""
+    now = time.time()
+    cached = _token_cache.get(token)
+    if cached and cached[1] > now:
+        return cached[0]
+    if not config.SUPABASE_PUBLISHABLE_KEY:
+        return None
+    try:
+        import httpx
+        res = httpx.get(
+            f"{config.SUPABASE_URL}/auth/v1/user",
+            headers={"Authorization": f"Bearer {token}", "apikey": config.SUPABASE_PUBLISHABLE_KEY},
+            timeout=5.0,
+        )
+        if res.status_code != 200:
+            return None
+        data = res.json()
+        claims = {
+            "sub": data.get("id", ""),
+            "email": data.get("email", ""),
+            "user_metadata": data.get("user_metadata") or {},
+        }
+        _token_cache[token] = (claims, now + 60.0)
+        return claims
+    except Exception:
+        return None
+
+
+def _verify_supabase_jwt(token: str) -> dict | None:
+    """Verify a Supabase Auth JWT via HS256/JWKS (PyJWT) or /auth/v1/user fallback."""
+    global _jwk_client
+    try:
+        import jwt
+        header = jwt.get_unverified_header(token)
+        alg = header.get("alg", "")
+        if alg == "HS256" and config.SUPABASE_JWT_SECRET:
+            return jwt.decode(
+                token,
+                config.SUPABASE_JWT_SECRET,
+                algorithms=["HS256"],
+                audience="authenticated",
+            )
+        if _jwk_client is None:
+            _jwk_client = jwt.PyJWKClient(f"{config.SUPABASE_URL}/auth/v1/.well-known/jwks.json", cache_keys=True)
+        signing_key = _jwk_client.get_signing_key_from_jwt(token)
+        return jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=["RS256", "ES256"],
+            audience="authenticated",
+        )
+    except ImportError:
+        return _verify_supabase_via_api(token)
+    except Exception:
+        return _verify_supabase_via_api(token)
+
+
+def _user_for_supabase_claims(db: Session, claims: dict) -> User | None:
+    sub = str(claims.get("sub") or "").strip()
+    email = str(claims.get("email") or "").strip().lower()
+    if not sub:
+        return None
+    user = db.scalar(select(User).where(User.supabase_uid == sub))
+    if user is None and email:
+        user = db.scalar(select(User).where(User.email == email))
+        if user is not None:
+            user.supabase_uid = sub
+            db.flush()
+    if user is None:
+        if not email:
+            return None
+        meta = claims.get("user_metadata") or {}
+        req_role = meta.get("role")
+        if config.DEMO_TOOLS and req_role in ROLES:
+            role = req_role
+        elif db.scalar(select(User.id).limit(1)) is None:
+            role = "officer"
+        else:
+            role = "control_owner"
+        name = str(meta.get("name") or email.split("@")[0]).strip()
+        user = User(email=email, name=name, role=role, password_hash="", supabase_uid=sub)
+        db.add(user)
+        db.flush()
+    return user if user.active else None
+
+
 def authenticate(db: Session, email: str, password: str) -> User | None:
     user = db.scalar(select(User).where(User.email == email.strip().lower()))
     ok = verify_password(password, user.password_hash if user else _DUMMY_HASH)
@@ -92,6 +183,9 @@ def authenticate(db: Session, email: str, password: str) -> User | None:
 
 
 def user_for_token(db: Session, token: str) -> User | None:
+    if config.SUPABASE_URL:
+        claims = _verify_supabase_jwt(token)
+        return _user_for_supabase_claims(db, claims) if claims else None
     uid = read_token(token)
     user = db.get(User, uid) if uid is not None else None
     return user if user and user.active else None

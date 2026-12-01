@@ -48,6 +48,7 @@ export default function Circulars() {
   const [file, setFile] = useState<File | null>(null)
   const [range, setRange] = useState<Record<number, { from: string; to: string }>>({})
   const [busy, setBusy] = useState<string | null>(null) // "<id>:<step>" or "upload"
+  const [confirmDelete, setConfirmDelete] = useState<Circ | null>(null)
   const [notes, setNotes] = useState<Record<number, Note>>({})
   const [uploadError, setUploadError] = useState('')
 
@@ -107,6 +108,29 @@ export default function Circulars() {
     } finally { setBusy(null) }
   }
 
+  useEffect(() => {
+    if (!confirmDelete) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && busy === null) setConfirmDelete(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [confirmDelete, busy])
+
+  const remove = async (c: Circ) => {
+    setBusy(`${c.id}:delete`)
+    try {
+      const res = await authFetch(`/circulars/${c.id}`, { method: 'DELETE' })
+      if (!res.ok) throw new Error(await errorText(res))
+      setConfirmDelete(null)
+      toast(`Removed "${c.title}".`, 'ok')
+      load()
+    } catch (e) {
+      setConfirmDelete(null)
+      setNotes((n) => ({ ...n, [c.id]: { tone: 'danger', text: String(e).replace(/^Error: /, '') } }))
+    } finally { setBusy(null) }
+  }
+
   return (
     <div className="fade-in mx-auto max-w-6xl">
       <PageHeader title="Circulars" description="Load a regulatory circular, extract its obligations with their clauses, then analyse the gaps against your controls." />
@@ -155,12 +179,18 @@ export default function Circulars() {
                   </div>
                   <h2 id={`${uid}-c${c.id}`} className="text-lg font-semibold leading-snug">{c.title}</h2>
                 </div>
-                <dl className="flex divide-x divide-rl-hairline">
-                  {/* dt before dd so screen readers read "Pending review, 88"; flex-col-reverse keeps the number on top. */}
-                  {[['Extracted', c.obligation_count], ['Analysed', c.analysed_count], ['Pending review', c.pending_count]].map(([label, n]) => (
-                    <div key={label as string} className="flex min-w-[5.5rem] flex-col-reverse gap-1 px-5 first:pl-0 last:pr-0"><dt className="text-xs text-rl-muted">{label}</dt><dd className="data text-2xl font-semibold leading-none">{n}</dd></div>
-                  ))}
-                </dl>
+                <div className="flex flex-wrap items-center gap-5">
+                  <dl className="flex divide-x divide-rl-hairline">
+                    {/* dt before dd so screen readers read "Pending review, 88"; flex-col-reverse keeps the number on top. */}
+                    {[['Extracted', c.obligation_count], ['Analysed', c.analysed_count], ['Pending review', c.pending_count]].map(([label, n]) => (
+                      <div key={label as string} className="flex min-w-[5.5rem] flex-col-reverse gap-1 px-5 first:pl-0 last:pr-0"><dt className="text-xs text-rl-muted">{label}</dt><dd className="data text-2xl font-semibold leading-none">{n}</dd></div>
+                    ))}
+                  </dl>
+                  <Button size="sm" variant="danger-outline" icon="x" loading={busy === `${c.id}:delete`} disabled={busy !== null}
+                    onClick={() => setConfirmDelete(c)}>
+                    Remove
+                  </Button>
+                </div>
               </div>
 
               <div className="grid divide-y divide-rl-hairline md:grid-cols-3 md:divide-x md:divide-y-0">
@@ -231,6 +261,50 @@ export default function Circulars() {
           )
         })}
       </div>
+
+      {confirmDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => { if (busy === null) setConfirmDelete(null) }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`${uid}-del-title`}
+            className="w-full max-w-md rounded-rl-panel border border-rl-divider bg-rl-surface p-5 shadow-rl-overlay"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <h2 id={`${uid}-del-title`} className="text-base font-semibold text-rl-ink">Remove circular</h2>
+              <button
+                type="button"
+                aria-label="Close"
+                disabled={busy !== null}
+                onClick={() => setConfirmDelete(null)}
+                className="rounded-rl-tag p-1 text-rl-muted hover:bg-rl-neutral-wash hover:text-rl-ink disabled:opacity-50"
+              >
+                <Icon name="x" className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-2 text-sm leading-relaxed text-rl-muted">
+              Remove <span className="font-medium text-rl-ink">“{confirmDelete.title}”</span>? This permanently deletes the uploaded PDF and all extracted obligations, mappings, and actions for it.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button variant="secondary" disabled={busy !== null} onClick={() => setConfirmDelete(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                loading={busy === `${confirmDelete.id}:delete`}
+                disabled={busy !== null}
+                onClick={() => void remove(confirmDelete)}
+              >
+                Remove circular
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

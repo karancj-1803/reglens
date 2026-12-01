@@ -3,7 +3,12 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 
 export type Role = 'officer' | 'control_owner' | 'head_of_compliance'
 export type User = { id: number; email: string; name: string; role: Role }
-type Session = { token: string; user: User }
+type Session = { token: string; refreshToken?: string; user: User }
+
+const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL ?? '').replace(/\/+$/, '')
+const SUPABASE_KEY =
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY || ''
+const USE_SUPABASE_AUTH = Boolean(SUPABASE_URL && SUPABASE_KEY)
 
 export const ROLE_LABEL: Record<Role, string> = {
   officer: 'Compliance Officer',
@@ -35,14 +40,50 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => { listener
 export const useSession = () => useSyncExternalStore(subscribe, () => session)
 export const getUser = () => session?.user ?? null
 export const getRole = (): Role => session?.user.role ?? 'officer'
-export const signOut = () => setSession(null)
+export const signOut = () => {
+  if (USE_SUPABASE_AUTH && session?.token) {
+    void fetch(`${SUPABASE_URL}/auth/v1/logout`, {
+      method: 'POST',
+      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${session.token}` },
+    }).catch(() => {})
+  }
+  setSession(null)
+}
 
 // Another tab signing in or out should be reflected here too.
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => { if (e.key === KEY) { session = load(); listeners.forEach((l) => l()) } })
 }
 
+async function fetchRegLensUser(accessToken: string): Promise<User> {
+  const meRes = await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${accessToken}` } })
+  if (!meRes.ok) throw new Error(await errorText(meRes))
+  return (await meRes.json()) as User
+}
+
+async function supabaseError(res: Response): Promise<string> {
+  const text = await res.text()
+  try {
+    const j = JSON.parse(text) as { msg?: string; error_description?: string; message?: string }
+    return j.error_description || j.msg || j.message || text || `${res.status} ${res.statusText}`
+  } catch {
+    return text || `${res.status} ${res.statusText}`
+  }
+}
+
 export async function signIn(email: string, password: string): Promise<User> {
+  if (USE_SUPABASE_AUTH) {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+      method: 'POST',
+      headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim(), password }),
+    })
+    if (!res.ok) throw new Error(await supabaseError(res))
+    const data = (await res.json()) as { access_token: string; refresh_token?: string }
+    const user = await fetchRegLensUser(data.access_token)
+    setSession({ token: data.access_token, refreshToken: data.refresh_token, user })
+    return user
+  }
   const res = await fetch('/api/auth/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
   })
@@ -52,7 +93,22 @@ export async function signIn(email: string, password: string): Promise<User> {
   return s.user
 }
 
-export async function signUp(name: string, email: string, password: string, role?: Role): Promise<User> {
+export async function signUp(name: string, email: string, password: string, role?: Role): Promise<User | null> {
+  if (USE_SUPABASE_AUTH) {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/signup`, {
+      method: 'POST',
+      headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim(), password, data: { name, ...(role ? { role } : {}) } }),
+    })
+    if (!res.ok) throw new Error(await supabaseError(res))
+    const data = (await res.json()) as { access_token?: string; refresh_token?: string }
+    if (!data.access_token) {
+      return null
+    }
+    const user = await fetchRegLensUser(data.access_token)
+    setSession({ token: data.access_token, refreshToken: data.refresh_token, user })
+    return user
+  }
   const res = await fetch('/api/auth/register', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, email, password, role }),
   })
@@ -78,12 +134,38 @@ export async function errorText(res: Response): Promise<string> {
 
 /* ---------- Requests ---------- */
 
-/** fetch with the bearer token. A 401 means the token expired or was revoked: drop it so the route guard shows sign-in. */
+async function refreshSupabaseSession(): Promise<Session | null> {
+  if (!USE_SUPABASE_AUTH || !session?.refreshToken) return null
+  try {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+      method: 'POST',
+      headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: session.refreshToken }),
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { access_token: string; refresh_token?: string }
+    const user = await fetchRegLensUser(data.access_token)
+    const next: Session = { token: data.access_token, refreshToken: data.refresh_token ?? session.refreshToken, user }
+    setSession(next)
+    return next
+  } catch {
+    return null
+  }
+}
+
+/** fetch with the bearer token. A 401 means the token expired or was revoked: refresh if possible, else drop it. */
 export async function authFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers)
   if (session) headers.set('Authorization', `Bearer ${session.token}`)
-  const res = await fetch(`/api${path}`, { ...init, headers })
-  if (res.status === 401 && session) setSession(null)
+  let res = await fetch(`/api${path}`, { ...init, headers })
+  if (res.status === 401 && session) {
+    const refreshed = await refreshSupabaseSession()
+    if (refreshed) {
+      headers.set('Authorization', `Bearer ${refreshed.token}`)
+      res = await fetch(`/api${path}`, { ...init, headers })
+    }
+    if (res.status === 401) setSession(null)
+  }
   return res
 }
 

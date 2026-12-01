@@ -11,14 +11,16 @@ class ScannedPdfError(ValueError):
     pass
 
 
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 def sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return sha256_bytes(path.read_bytes())
 
 
-def parse_pdf(path: Path) -> list[tuple[int, str]]:
-    """Return [(page_no starting at 1, text)]. Raises ScannedPdfError if text is not selectable."""
-    with fitz.open(path) as doc:
-        pages = [(i + 1, page.get_text("text", sort=True)) for i, page in enumerate(doc)]
+def _extract_pages(doc) -> list[tuple[int, str]]:
+    pages = [(i + 1, page.get_text("text", sort=True)) for i, page in enumerate(doc)]
     if not pages:
         raise ScannedPdfError("PDF has no pages")
     avg = sum(len(t.strip()) for _, t in pages) / len(pages)
@@ -27,6 +29,18 @@ def parse_pdf(path: Path) -> list[tuple[int, str]]:
             f"Only {avg:.0f} characters per page on average: likely a scanned image. "
             "Choose a text-based PDF.")
     return pages
+
+
+def parse_pdf_bytes(data: bytes) -> list[tuple[int, str]]:
+    """Return [(page_no starting at 1, text)] from raw PDF bytes. Raises ScannedPdfError if not selectable."""
+    with fitz.open(stream=data, filetype="pdf") as doc:
+        return _extract_pages(doc)
+
+
+def parse_pdf(path: Path) -> list[tuple[int, str]]:
+    """Return [(page_no starting at 1, text)]. Raises ScannedPdfError if text is not selectable."""
+    with fitz.open(path) as doc:
+        return _extract_pages(doc)
 
 
 def chunk_pages(pages: list[tuple[int, str]], size: int = 3, overlap: int = 1) -> list[tuple[int, int, str]]:

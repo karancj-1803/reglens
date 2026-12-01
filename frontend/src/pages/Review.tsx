@@ -1,11 +1,10 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import { api, getRole, openFile, useAuthedImage } from '../api'
 import UploadFlow from '../UploadFlow'
 import {
   AiBadge, Badge, Button, Callout, ConfidenceMeter, CoverageBadge, EmptyState, Icon, KbdLight, Panel,
-  SectionLabel, Select, SeverityBadge, Skeleton, StatusBadge, buttonCls, confidenceTone, controlCls, cx, toast, useTitle,
+  SectionLabel, Select, SeverityBadge, Skeleton, StatusBadge, buttonCls, confidenceTone, controlCls, cx, formatTimestamp, toast, useTitle,
 } from '../ui'
 
 type Mapping = {
@@ -79,8 +78,7 @@ export default function Review() {
   const [bulk, setBulk] = useState<BulkPreview | null>(null)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
-  const [fullScreen, setFullScreen] = useState(false)
-  const [modalZoom, setModalZoom] = useState(false)
+  const [actualSize, setActualSize] = useState(false) // source page: fit the pane, or render larger and scroll
   // /review?id=123 (from the dashboard or amendments) opens that finding. Read once, then drop it from the URL.
   const [params, setParams] = useSearchParams()
   const selectAfterLoad = useRef<number | null>(Number(params.get('id')) || null)
@@ -152,26 +150,7 @@ export default function Review() {
   }
   const selKey = sel ? `${sel.id}:${sel.status}` : ''
   // The page image needs the bearer token, which an <img src> cannot send, so it is fetched as a blob.
-  const { url: imgUrl, status: img } = useAuthedImage(sel ? `/obligations/${sel.id}/page-image${fullScreen ? '?dpi=150' : ''}` : null)
-
-  // Full-screen modal popup key handling (Esc to close) and body scroll lock
-  useEffect(() => {
-    if (!fullScreen) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        e.stopPropagation()
-        setFullScreen(false)
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    const prevOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      window.removeEventListener('keydown', onKey, true)
-      document.body.style.overflow = prevOverflow
-    }
-  }, [fullScreen])
+  const { url: imgUrl, status: img } = useAuthedImage(sel ? `/obligations/${sel.id}/page-image${actualSize ? '?dpi=150' : ''}` : null)
 
   useEffect(() => {
     setMode('view')
@@ -256,7 +235,8 @@ export default function Review() {
     setBusy(true)
     try {
       const r = await api<{ approved: number }>('/obligations/bulk-review', {
-        method: 'POST', body: JSON.stringify({ ...bulkQuery, confirm: true, expected_count: bulk.eligible }) })
+        method: 'POST', body: JSON.stringify({ ...bulkQuery, confirm: true, expected_count: bulk.eligible })
+      })
       setBulk(null)
       await load()
       toast(`${r.approved} routine finding${r.approved === 1 ? '' : 's'} approved. One audit entry each.`, 'ok')
@@ -569,7 +549,7 @@ export default function Review() {
                   <ol className="space-y-1 text-xs text-rl-muted">
                     {history.map((h) => (
                       <li key={h.id} className="flex items-center gap-2">
-                        <span className="tabular-nums">{new Date(h.timestamp + 'Z').toLocaleString()}</span>
+                        <span className="tabular-nums">{formatTimestamp(h.timestamp)}</span>
                         <Badge tone="neutral">{h.action.replace(/_/g, ' ')}</Badge><span>by {h.actor.replace(/_/g, ' ')}</span>
                       </li>
                     ))}
@@ -615,10 +595,10 @@ export default function Review() {
           {sel && <Badge tone="neutral">Page {sel.page}</Badge>}
           {sel && img !== 'error' && (
             <div className="flex items-center gap-0.5">
-              <button type="button" onClick={() => setFullScreen(true)}
-                aria-label="Open full screen view"
-                title="Full screen view"
-                className={cx(buttonCls('ghost', 'sm'), 'px-2')}>
+              <button type="button" aria-pressed={actualSize} onClick={() => setActualSize((v) => !v)}
+                aria-label={actualSize ? 'Fit the page to this pane' : 'Show the page at actual size'}
+                title={actualSize ? 'Fit the page to this pane' : 'Show the page larger; scroll to move around'}
+                className={cx(buttonCls('ghost', 'sm'), 'px-2', actualSize && 'bg-rl-neutral-wash text-rl-ink')}>
                 <Icon name="expand" className="h-4 w-4" />
               </button>
               <button type="button" onClick={() => openFile(`/obligations/${sel.id}/page-image?dpi=150`).catch(() => toast('Could not open the page image.', 'danger'))}
@@ -638,7 +618,7 @@ export default function Review() {
           {sel && img === 'loading' && <Skeleton className="mx-auto h-[28rem] w-full max-w-[760px] bg-rl-surface" />}
           {sel && imgUrl && (
             <img key={selKey} src={imgUrl} alt={`Page ${sel.page} of the source circular, with the quoted clause highlighted`}
-              className="mx-auto rounded-rl-tag bg-rl-surface w-full max-w-[760px]" />
+              className={cx('mx-auto rounded-rl-tag bg-rl-surface', actualSize ? 'w-auto max-w-none' : 'w-full max-w-[760px]')} />
           )}
           {sel && img === 'error' && (
             <EmptyState icon="file" title="Source page unavailable">The original PDF is missing or unreadable, so the clause cannot be shown in place.</EmptyState>
@@ -646,87 +626,6 @@ export default function Review() {
           {!sel && <EmptyState icon="file" title="No finding selected">The source page appears here with the clause highlighted.</EmptyState>}
         </div>
       </Panel>
-
-      {/* Full-screen PDF viewer modal popup */}
-      {fullScreen && sel && createPortal(
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Source document page full screen viewer"
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-3 sm:p-6 backdrop-blur-sm"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setFullScreen(false)
-          }}
-        >
-          <div className="flex h-full max-h-[96vh] w-full max-w-6xl flex-col rounded-rl-panel border border-rl-hairline bg-rl-surface shadow-rl-overlay overflow-hidden">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between gap-3 border-b border-rl-hairline px-4 py-3 bg-rl-surface shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Icon name="file" className="h-4 w-4 text-rl-muted shrink-0" />
-                <h2 className="min-w-0 truncate text-sm font-semibold text-rl-ink" title={sel.circular?.title}>
-                  {sel.circular?.title ?? 'Source document'}
-                </h2>
-                <Badge tone="neutral">Page {sel.page}</Badge>
-                {sel.clause_id && <Badge tone="neutral">Clause {sel.clause_id}</Badge>}
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setModalZoom((z) => !z)}
-                  aria-label={modalZoom ? 'Fit page to view' : 'Zoom to actual size'}
-                  title={modalZoom ? 'Fit page to view' : 'Zoom to actual size'}
-                  className={cx(buttonCls('ghost', 'sm'), 'px-2.5 text-xs text-rl-muted hover:text-rl-ink', modalZoom && 'bg-rl-neutral-wash text-rl-ink')}
-                >
-                  <Icon name="expand" className="h-4 w-4" />
-                  <span className="hidden sm:inline">{modalZoom ? 'Fit' : '100%'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openFile(`/obligations/${sel.id}/page-image?dpi=150`).catch(() => toast('Could not open the page image.', 'danger'))}
-                  className={cx(buttonCls('ghost', 'sm'), 'px-2 text-rl-muted hover:text-rl-ink')}
-                  title="Open this page in a new tab"
-                  aria-label={`Open page ${sel.page} full size in a new tab`}
-                >
-                  <Icon name="link" className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFullScreen(false)}
-                  className={cx(buttonCls('secondary', 'sm'), 'px-2.5 text-xs gap-1.5')}
-                  aria-label="Close modal popup"
-                  title="Close (Esc)"
-                >
-                  <Icon name="x" className="h-4 w-4" />
-                  <span>Close</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Body */}
-            <div className="min-h-0 flex-1 overflow-auto bg-rl-neutral-wash p-4 text-center">
-              {img === 'loading' && (
-                <Skeleton className="mx-auto h-[70vh] w-full max-w-[850px] bg-rl-surface" />
-              )}
-              {imgUrl && (
-                <img
-                  src={imgUrl}
-                  alt={`Page ${sel.page} of the source circular, with the quoted clause highlighted`}
-                  className={cx(
-                    'mx-auto rounded-rl-tag bg-rl-surface shadow-sm transition-all',
-                    modalZoom ? 'w-auto max-w-none' : 'max-h-[84vh] w-auto max-w-full object-contain'
-                  )}
-                />
-              )}
-              {img === 'error' && (
-                <EmptyState icon="file" title="Source page unavailable">
-                  The original PDF is missing or unreadable, so the clause cannot be shown in place.
-                </EmptyState>
-              )}
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
     </div>
   )
 }

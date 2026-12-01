@@ -14,3 +14,6 @@ numpy>=2.3
 pytest>=8.0
 onnxruntime>=1.28.0
 tokenizers>=0.21
+psycopg[binary]>=3.2
+alembic>=1.13
+PyJWT[crypto]>=2.9

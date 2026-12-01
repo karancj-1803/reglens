@@ -1,17 +1,53 @@
+# Environment & secrets
 .env
-.venv/
-__pycache__/
-*.pyc
-node_modules/
-dist/
-data/cache/
-data/*.db
-data/circulars/*.pdf
-.pytest_cache/
-data/*.bak
-data/*.log
-data/models/
+.env.*
+!.env.example
 data/.auth_secret
 
-.playwright-mcp
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Node / Frontend / Deployment
+node_modules/
+dist/
+dist-ssr/
+*.tsbuildinfo
+.vercel/
+*.local
+
+# Data, caches, local DBs & downloaded models
+data/cache/
+data/*.db
+data/*.sqlite
+data/*.sqlite3
+data/*.bak
+data/*.log
+data/circulars/*.pdf
+data/models/
 data/model/
+
+# Logs & OS / Editor files
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Tooling & demo recordings
+.playwright-mcp/
+demo/
+
+KT_VOICE_COACH.md 
+
+.claude

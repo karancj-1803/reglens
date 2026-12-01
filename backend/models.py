@@ -1,8 +1,8 @@
 """SQLAlchemy tables (PRD section 8) plus pages, versions and audit hash chain."""
 from datetime import datetime, timezone
 
-from sqlalchemy import (Float, ForeignKey, Integer, String, Text, create_engine,
-                        event)
+from sqlalchemy import (DateTime, Float, ForeignKey, Integer, String, Text,
+                        create_engine, event)
 from sqlalchemy.orm import (DeclarativeBase, Mapped, mapped_column,
                             relationship, sessionmaker)
 
@@ -23,7 +23,8 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(200), unique=True)
     name: Mapped[str] = mapped_column(String(120), default="")
     role: Mapped[str] = mapped_column(String(30))  # officer | control_owner | head_of_compliance
-    password_hash: Mapped[str] = mapped_column(String(300))
+    password_hash: Mapped[str] = mapped_column(String(300), default="")
+    supabase_uid: Mapped[str | None] = mapped_column(String(36), unique=True, nullable=True)
     active: Mapped[bool] = mapped_column(default=True)
 
 
@@ -120,7 +121,7 @@ class AuditLog(Base):
     """Append-only, hash-chained. UPDATE and DELETE are blocked below."""
     __tablename__ = "audit_log"
     id: Mapped[int] = mapped_column(primary_key=True)
-    timestamp: Mapped[datetime] = mapped_column(default=utcnow)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     actor: Mapped[str] = mapped_column(String(100))
     entity: Mapped[str] = mapped_column(String(50))
     entity_id: Mapped[int] = mapped_column(Integer)
@@ -141,7 +142,20 @@ def _block_audit_delete(*_):
     raise RuntimeError("audit_log is append-only")
 
 
-engine = create_engine(DB_URL, connect_args={"check_same_thread": False})
+def create_db_engine(url: str = DB_URL):
+    """Build a SQLAlchemy engine with dialect-appropriate pooling and connection args."""
+    if url.startswith("sqlite"):
+        return create_engine(url, connect_args={"check_same_thread": False})
+    return create_engine(
+        url,
+        pool_pre_ping=True,
+        pool_recycle=300,
+        pool_size=5,
+        max_overflow=10,
+    )
+
+
+engine = create_db_engine(DB_URL)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
@@ -162,3 +176,7 @@ def init_db() -> None:
         acols = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(actions)")} if engine.dialect.name == "sqlite" else set()
         if acols and "notes" not in acols:
             conn.exec_driver_sql("ALTER TABLE actions ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+        ucols = {r[1] for r in conn.exec_driver_sql("PRAGMA table_info(users)")} if engine.dialect.name == "sqlite" else set()
+        if ucols and "supabase_uid" not in ucols:
+            conn.exec_driver_sql("ALTER TABLE users ADD COLUMN supabase_uid VARCHAR(36)")
+            conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_supabase_uid ON users(supabase_uid)")
