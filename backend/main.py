@@ -101,10 +101,14 @@ def visible_circular_ids(request: Request, db: Session) -> list[int] | None:
     user = getattr(request.state, "user", None)
     if user is None:
         return None
+    memo = getattr(request.state, "visible_ids", None)  # one request, one lookup
+    if memo is not None:
+        return memo
     cond = Circular.owner_id == user.id
     if config.DEMO_TOOLS and user.email in DEMO_EMAILS:
         cond = or_(cond, Circular.owner_id.is_(None))
-    return list(db.scalars(select(Circular.id).where(cond)))
+    request.state.visible_ids = list(db.scalars(select(Circular.id).where(cond)))
+    return request.state.visible_ids
 
 
 def require_circular(db: Session, request: Request, circular_id: int) -> Circular:

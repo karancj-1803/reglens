@@ -148,10 +148,12 @@ def create_db_engine(url: str = DB_URL):
         return create_engine(url, connect_args={"check_same_thread": False})
     return create_engine(
         url,
-        pool_pre_ping=True,
-        pool_recycle=300,
+        # No pool_pre_ping: it costs a full round trip to a remote database before every checkout.
+        # Stale connections are avoided by recycling plus TCP keepalives instead.
+        pool_recycle=240,
         pool_size=5,
         max_overflow=10,
+        connect_args={"keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10, "keepalives_count": 3},
     )
 
 
