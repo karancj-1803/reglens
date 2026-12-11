@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useSession } from '../api'
 import { useTheme } from '../theme'
@@ -199,6 +199,17 @@ const NAV_ITEMS = [
   { id: 'frameworks', label: 'Frameworks' },
 ] as const
 
+/** Where the demo cursor can go. Each key matches a data-demo attribute inside the showcase window. */
+type DemoTarget = 'tab-rbi-cyber' | 'tab-dpdp-consent' | 'tab-irdai-cloud' | 'quote' | 'redline' | 'edit' | 'toggle' | 'approve'
+
+const DEMO_STEPS = [
+  'Pick a circular from the tabs',
+  'Every finding cites the exact page and quote',
+  'The gap against your policy, with a drafted redline',
+  'Edit the redline if the wording needs work',
+  'Approve: a task is assigned and the audit row is chained',
+]
+
 export default function Landing() {
   useTitle('The Regulatory Compliance System for Teams and Agents')
   const signedIn = !!useSession()
@@ -240,13 +251,113 @@ export default function Landing() {
   const scenario = SCENARIOS.find((s) => s.id === activeScenarioId) ?? SCENARIOS[0]
   const isApproved = !!approvedScenarios[scenario.id]
 
-  const handleApprove = () => {
-    setApprovedScenarios((prev) => ({ ...prev, [scenario.id]: true }))
-  }
+  /* Guided demo: a scripted cursor walks the workflow (pick, cite, redline, edit, approve) and loops.
+     The window itself stays static and inert; only the cursor and the state it triggers change. */
+  const showcaseRef = useRef<HTMLDivElement>(null)
+  const [reducedMotion, setReducedMotion] = useState(false)
+  const [inView, setInView] = useState(false)
+  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null)
+  const [clickTick, setClickTick] = useState(0)
+  const [step, setStep] = useState(0)
 
-  const handleResetApproval = () => {
-    setApprovedScenarios((prev) => ({ ...prev, [scenario.id]: false }))
-  }
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const sync = () => setReducedMotion(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
+
+  useEffect(() => {
+    const el = showcaseRef.current
+    if (!el) return
+    const io = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { threshold: 0.35 })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [])
+
+  const playing = inView && !reducedMotion
+
+  useEffect(() => {
+    if (!playing) {
+      setCursor(null)
+      return
+    }
+    const timers = new Set<number>()
+    // After cleanup the pending timers are cleared, so a stale script simply stops mid-await.
+    const wait = (ms: number) =>
+      new Promise<void>((resolve) => {
+        const t = window.setTimeout(() => {
+          timers.delete(t)
+          resolve()
+        }, ms)
+        timers.add(t)
+      })
+    const pointOf = (key: DemoTarget) => {
+      const root = showcaseRef.current
+      const el = root?.querySelector<HTMLElement>(`[data-demo="${key}"]`)
+      if (!root || !el) return null
+      const r = root.getBoundingClientRect()
+      const e = el.getClientRects()[0] ?? el.getBoundingClientRect()
+      return { x: e.left - r.left + e.width / 2, y: e.top - r.top + e.height / 2 }
+    }
+    const go = async (key: DemoTarget, ms = 1000) => {
+      await wait(60) // let the last state change render before measuring
+      const p = pointOf(key)
+      if (p) setCursor(p)
+      await wait(ms)
+    }
+    const click = async () => {
+      setClickTick((n) => n + 1)
+      await wait(280)
+    }
+
+    void (async () => {
+      const root = showcaseRef.current
+      if (!root) return
+      const box = root.getBoundingClientRect()
+      setApprovedScenarios({})
+      setShowEditView(false)
+      setCursor({ x: box.width * 0.6, y: box.height * 0.45 })
+      await wait(500)
+      for (;;) {
+        for (let i = 0; i < SCENARIOS.length; i++) {
+          const s = SCENARIOS[i]
+          setStep(0)
+          await go(`tab-${s.id}` as DemoTarget)
+          await click()
+          setActiveScenarioId(s.id)
+          setShowEditView(false)
+          setApprovedScenarios({})
+          await wait(600)
+          setStep(1)
+          await go('quote')
+          await wait(1500)
+          setStep(2)
+          await go('redline')
+          await wait(1500)
+          if (i === 0) {
+            setStep(3)
+            await go('edit')
+            await click()
+            setShowEditView(true)
+            await wait(1600)
+            await go('toggle')
+            await click()
+            setShowEditView(false)
+            await wait(600)
+          }
+          setStep(4)
+          await go('approve')
+          await click()
+          setApprovedScenarios({ [s.id]: true })
+          await wait(2600)
+        }
+      }
+    })()
+
+    return () => timers.forEach((t) => window.clearTimeout(t))
+  }, [playing])
 
   return (
     <div
@@ -464,9 +575,15 @@ export default function Landing() {
               THE FLAGSHIP INTERACTIVE PRODUCT SHOWCASE
               ========================================================================= */}
           <div id="showcase" className="relative mt-16 scroll-mt-20">
+            <p className="sr-only">
+              Product walkthrough: an officer picks a circular, checks the cited source quote, reviews the gap and drafted
+              policy redline, optionally edits it, then approves it, which assigns a task and chains an audit row.
+            </p>
             <div
+              ref={showcaseRef}
+              inert
               className={cx(
-                'relative mx-auto max-w-6xl overflow-hidden rounded-2xl border transition-colors duration-200',
+                'relative mx-auto max-w-6xl select-none overflow-hidden rounded-2xl border transition-colors duration-200',
                 isDark
                   ? 'border-white/[0.12] bg-[#0c0d12] shadow-[0_30px_90px_-20px_rgba(0,0,0,0.9)] ring-1 ring-white/5'
                   : 'border-neutral-200 bg-white shadow-[0_20px_60px_-15px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.03]',
@@ -495,12 +612,10 @@ export default function Landing() {
                         <button
                           key={s.id}
                           type="button"
-                          onClick={() => {
-                            setActiveScenarioId(s.id)
-                            setShowEditView(false)
-                          }}
+                          data-demo={`tab-${s.id}`}
+                          tabIndex={-1}
                           className={cx(
-                            'rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                            'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
                             active
                               ? (isDark
                                 ? 'bg-white/10 text-white shadow-sm'
@@ -534,6 +649,31 @@ export default function Landing() {
                     Conf: {(scenario.confidence * 100).toFixed(0)}%
                   </span>
                 </div>
+              </div>
+
+              {/* Walkthrough caption: says what the cursor is doing right now. Fixed height so nothing shifts. */}
+              <div
+                aria-hidden="true"
+                className={cx(
+                  'flex h-9 items-center gap-3 border-b px-4 text-xs sm:px-5',
+                  isDark ? 'border-white/[0.08] bg-[#101116] text-neutral-300' : 'border-neutral-200 bg-[#f4f4f6] text-neutral-700',
+                )}
+              >
+                <span className="flex items-center gap-1">
+                  {DEMO_STEPS.map((_, i) => (
+                    <span
+                      key={i}
+                      className={cx(
+                        'h-1 w-4 rounded-full transition-colors duration-300',
+                        i === step ? 'bg-blue-500' : isDark ? 'bg-white/15' : 'bg-neutral-300',
+                      )}
+                    />
+                  ))}
+                </span>
+                <span className="font-mono tabular-nums text-neutral-500">
+                  {step + 1}/{DEMO_STEPS.length}
+                </span>
+                <span className="truncate font-medium">{DEMO_STEPS[step]}</span>
               </div>
 
               {/* Split-Pane Product Workspace */}
@@ -586,10 +726,14 @@ export default function Landing() {
                   </div>
 
                   {/* Obligation Title & Text */}
-                  <h3 className={cx('mt-4 text-lg font-semibold sm:text-xl', isDark ? 'text-white' : 'text-neutral-950')}>
+                  <h3
+                    className={cx('mt-4 text-lg font-semibold sm:text-xl', isDark ? 'text-white' : 'text-neutral-950')}
+                  >
                     {scenario.obligationTitle}
                   </h3>
-                  <p className={cx('mt-2 text-sm leading-relaxed', isDark ? 'text-neutral-300' : 'text-neutral-600')}>
+                  <p
+                    className={cx('mt-2 text-sm leading-relaxed', isDark ? 'text-neutral-300' : 'text-neutral-600')}
+                  >
                     {scenario.obligationText}
                   </p>
 
@@ -620,14 +764,16 @@ export default function Landing() {
                       </span>
                       <button
                         type="button"
-                        onClick={() => setShowEditView(!showEditView)}
-                        className="text-xs text-blue-500 hover:text-blue-600 hover:underline cursor-pointer"
+                        data-demo="toggle"
+                        tabIndex={-1}
+                        className="text-xs text-blue-500"
                       >
                         {showEditView ? 'View Git Diff' : 'Toggle Edit Mode'}
                       </button>
                     </div>
 
                     <div
+                      data-demo="redline"
                       className={cx(
                         'mt-2 overflow-hidden rounded-lg border font-mono text-xs leading-relaxed transition-colors',
                         isDark ? 'border-white/[0.08] bg-[#090a0d]' : 'border-neutral-200 bg-[#f8f9fa]',
@@ -686,9 +832,9 @@ export default function Landing() {
                         </span>
                         <button
                           type="button"
-                          onClick={handleResetApproval}
+                          tabIndex={-1}
                           className={cx(
-                            'h-8 rounded-md border px-2.5 text-xs transition-colors cursor-pointer',
+                            'h-8 rounded-md border px-2.5 text-xs transition-colors',
                             isDark ? 'border-white/10 text-neutral-400 hover:text-white' : 'border-neutral-300 text-neutral-600 hover:text-neutral-900',
                           )}
                         >
@@ -699,7 +845,8 @@ export default function Landing() {
                       <>
                         <button
                           type="button"
-                          onClick={handleApprove}
+                          data-demo="approve"
+                          tabIndex={-1}
                           className="inline-flex h-8 items-center gap-1.5 rounded-md bg-blue-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-blue-500 shadow-sm cursor-pointer"
                         >
                           <Icon name="check" className="h-3.5 w-3.5" />
@@ -707,9 +854,10 @@ export default function Landing() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setShowEditView(!showEditView)}
+                          data-demo="edit"
+                          tabIndex={-1}
                           className={cx(
-                            'inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors cursor-pointer',
+                            'inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors',
                             isDark
                               ? 'border-white/10 bg-white/[0.04] text-neutral-200 hover:bg-white/[0.08]'
                               : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50 shadow-sm',
@@ -771,6 +919,7 @@ export default function Landing() {
                         <blockquote className={cx('mt-2 text-sm leading-relaxed', isDark ? 'text-neutral-200' : 'text-neutral-900')}>
                           {scenario.sourceQuotePre}
                           <mark
+                            data-demo="quote"
                             className={cx(
                               'rounded border-b-2 px-1 py-0.5 font-medium',
                               isDark
@@ -785,12 +934,14 @@ export default function Landing() {
                       </div>
 
                       {/* Grounding Seal */}
-                      <div className={cx('mt-6 flex items-center justify-between border-t pt-3 text-[11px]', isDark ? 'border-white/[0.08]' : 'border-neutral-200')}>
+                      <div
+                        className={cx('mt-6 flex items-center justify-between border-t pt-3 text-[11px]', isDark ? 'border-white/[0.08]' : 'border-neutral-200')}
+                      >
                         <span className={cx('flex items-center gap-1.5', isDark ? 'text-emerald-400' : 'text-emerald-700 font-medium')}>
                           <Icon name="check" className="h-3.5 w-3.5" />
                           100% exact substring match in circular
                         </span>
-                        <span className={cx('font-mono', isDark ? 'text-neutral-400' : 'text-neutral-500')}>Score 0.98</span>
+                        <span className={cx('font-mono tabular-nums', isDark ? 'text-neutral-400' : 'text-neutral-500')}>Score {scenario.confidence.toFixed(2)}</span>
                       </div>
                     </div>
 
@@ -852,6 +1003,29 @@ export default function Landing() {
                   </div>
                 </div>
               </div>
+
+              {/* Scripted cursor */}
+              {cursor && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-0 top-0 z-20"
+                  style={{
+                    transform: `translate(${cursor.x}px, ${cursor.y}px)`,
+                    transition: 'transform 900ms cubic-bezier(0.65, 0, 0.35, 1)',
+                  }}
+                >
+                  <span key={clickTick} className={clickTick > 0 ? 'demo-ring' : 'hidden'} />
+                  <svg width="22" height="22" viewBox="0 0 24 24" className="drop-shadow-sm">
+                    <path
+                      d="M5 3l14 8-6.2 1.6L9.6 19 5 3z"
+                      fill={isDark ? '#fafafa' : '#09090b'}
+                      stroke={isDark ? '#09090b' : '#ffffff'}
+                      strokeWidth="1.5"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
+              )}
             </div>
           </div>
         </section>

@@ -56,6 +56,13 @@ html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 .fade-in { animation: fade-in 150ms ease-out both; }
 
+/* Landing demo: a soft ring where the scripted cursor clicks. Nothing else in the window animates. */
+@keyframes demo-ring { from { transform: scale(0.3); opacity: 0.7; } to { transform: scale(1.6); opacity: 0; } }
+.demo-ring {
+  position: absolute; left: -9px; top: -9px; width: 22px; height: 22px; border-radius: 9999px;
+  border: 2px solid var(--color-rl-accent, #3385ff); animation: demo-ring 420ms ease-out forwards;
+}
+
 /* Reduced motion: remove movement, keep meaning. Spinners become a slow opacity pulse. */
 @keyframes busy-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) {
