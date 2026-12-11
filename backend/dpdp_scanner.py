@@ -11,6 +11,7 @@ import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Callable
 
 import config
@@ -198,9 +199,21 @@ def _name_hit(rule: Rule, col: str) -> bool:
     return True
 
 
+def _sample_sql_path() -> Path:
+    for candidate in (
+        config.DATA_DIR / "dpdp_sample.sql",
+        Path(__file__).resolve().parent / "dpdp_sample.sql",
+    ):
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(
+        f"dpdp_sample.sql not found in {config.DATA_DIR} or {Path(__file__).resolve().parent}"
+    )
+
+
 def load_sample() -> sqlite3.Connection:
     con = sqlite3.connect(":memory:")
-    con.executescript((config.DATA_DIR / "dpdp_sample.sql").read_text(encoding="utf-8"))
+    con.executescript(_sample_sql_path().read_text(encoding="utf-8"))
     return con
 
 

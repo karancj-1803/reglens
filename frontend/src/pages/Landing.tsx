@@ -488,21 +488,6 @@ export default function Landing() {
             ========================================================================= */}
         <section className="relative mx-auto max-w-7xl px-4 pt-16 pb-12 sm:px-6 sm:pt-24 lg:px-8">
           <div className="mx-auto flex max-w-4xl flex-col items-center text-center">
-            {/* Announcement Badge */}
-            <div
-              className={cx(
-                'inline-flex items-center gap-2 rounded-full border px-3.5 py-1 text-xs font-medium backdrop-blur-sm transition-all',
-                isDark
-                  ? 'border-white/10 bg-white/[0.04] text-neutral-300 hover:border-white/20 hover:bg-white/[0.07]'
-                  : 'border-neutral-200 bg-white text-neutral-700 shadow-sm hover:border-neutral-300 hover:bg-neutral-50',
-              )}
-            >
-              <span className="flex h-1.5 w-1.5 rounded-full bg-blue-500 shadow-[0_0_8px_#38bdf8]" />
-              <span className={isDark ? 'text-neutral-400' : 'text-neutral-500'}>v1.2</span>
-              <span className={cx('h-3 w-px', isDark ? 'bg-white/10' : 'bg-neutral-200')} />
-              <span>Real-time RBI &amp; DPDP 2023 Analysis Engine</span>
-              <Icon name="arrowright" className={cx('h-3 w-3', isDark ? 'text-neutral-400' : 'text-neutral-400')} />
-            </div>
 
             {/* Main Headline */}
             <h1
